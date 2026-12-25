@@ -14,6 +14,7 @@ import {
 } from "firebase/auth";
 import { ask, B, Card, Field, H, Page, P, Label } from "./ui";
 import { auth, demo, Session } from "./session";
+import { Manage } from "./Plan";
 import Studio from "./Studio";
 export const support = () =>
   !process.env.EXPO_PUBLIC_SUPPORT
@@ -116,8 +117,9 @@ function Gate() {
               run(() => sendEmailVerification(user), "Check your inbox.")
             }
           />
+          <Manage />
           <Field
-            label="Confirm password to delete"
+            label="Confirm password to delete account"
             secret
             v={password}
             set={setPassword}
@@ -129,7 +131,7 @@ function Gate() {
             on={() =>
               ask(
                 "Delete this login and any studio work?",
-                "All journal and community work will be removed.",
+                "All journal and community work will be removed. Cancel any store subscription separately.",
                 () =>
                   run(async () => {
                     await reauthenticateWithCredential(

@@ -43,6 +43,7 @@ export function fresh(kind: Row["kind"], parent = "", row?: Row): Draft {
 }
 export const names = {
   piece: "Piece",
+  preset: "Workflow",
   task: "Reminder",
   entry: "Progress",
   profile: "Studio settings",
@@ -116,6 +117,23 @@ export function Editor({
   function submit() {
     if (!["entry", "profile"].includes(k) && !b.title?.trim()) {
       Alert.alert("Add a name");
+      return;
+    }
+    if (
+      k === "preset" &&
+      (!b.step1?.trim() ||
+        (!b.step2?.trim() && b.step3) ||
+        [1, 2, 3].some((i) => {
+          const h = b[("hours" + i) as keyof Body];
+          return (
+            h &&
+            (!b[("step" + i) as keyof Body]?.trim() ||
+              !/^\d+$/.test(h) ||
+              Number(h) > 2160)
+          );
+        }))
+    ) {
+      Alert.alert("Add steps in order and use whole hours from 0 to 2160");
       return;
     }
     if (k === "entry" && !d.parent) {
@@ -205,6 +223,30 @@ export function Editor({
               {choice("stage", stages)}
             </>
           )}
+        </>
+      )}
+      {k === "preset" && (
+        <>
+          <P>
+            Copy only into empty fields. Steps become checks only after you
+            select a time. Use whole elapsed hours from now (0–2160) or leave
+            blank.
+          </P>
+          {fields("type", "technique", "clay", "glaze")}
+          {([1, 2, 3] as const).map((i) => (
+            <Card key={i}>
+              <Field
+                label={"Step " + i + (i === 1 ? " · required" : "")}
+                v={b[("step" + i) as keyof Body]}
+                set={(v) => set(("step" + i) as keyof Body, v)}
+              />
+              <Field
+                label="Hours later"
+                v={b[("hours" + i) as keyof Body]}
+                set={(v) => set(("hours" + i) as keyof Body, v)}
+              />
+            </Card>
+          ))}
         </>
       )}
       {media && field("note")}

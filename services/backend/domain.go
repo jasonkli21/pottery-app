@@ -21,6 +21,7 @@ type change struct {
 	Rev                  int
 	Delete               bool
 	Body                 fields
+	Apply                *application `json:",omitempty"`
 }
 
 func (q *request) me() any {
@@ -29,7 +30,8 @@ func (q *request) me() any {
 	defer q.finish()
 	q.activeRead()
 	check(q.row("select coalesce(sum(bytes),0)::bigint from asset where owner=$1", q.owner).Scan(&used))
-	return M{"id": q.owner, "used": used, "limit": quota}
+	p := q.policy()
+	return M{"id": q.owner, "used": used, "limit": p.Limit, "plan": p}
 }
 func (q *request) list() any {
 	cursor := q.r.Header.Get("X-Clayday-after")
@@ -56,7 +58,7 @@ func one(s, choices string) bool {
 }
 func valid(b fields, kind string) {
 	for k, v := range b {
-		require(one(k, "title|note|stage|type|technique|clay|glaze|application|cone|atmosphere|dimensions|weight|outcome|failures|collection|tags|archive|event|status|due|zone|units|city|lat|lon|humidity|covered|push|suggest|dismiss|source|result|cover|lesson") && len(v) <= 2048 && !strings.ContainsRune(v, 0))
+		require(one(k, "title|note|stage|type|technique|clay|glaze|application|cone|atmosphere|dimensions|weight|outcome|failures|collection|tags|archive|event|status|due|zone|units|city|lat|lon|humidity|covered|push|suggest|dismiss|source|result|cover|lesson|step1|step2|step3|hours1|hours2|hours3") && len(v) <= 2048 && !strings.ContainsRune(v, 0))
 	}
 	raw, _ := json.Marshal(b)
 	require(len(raw) <= 10000)
@@ -101,6 +103,13 @@ func (q *request) change() {
 	q.decode(&c)
 	require(uuid.MatchString(c.Op) && uuid.MatchString(c.ID) && c.ID != "00000000-0000-0000-0000-000000000000" && c.Rev >= 0)
 	q.begin()
+	event := ""
+	defer func() {
+		if v := recover(); v != nil {
+			panic(v)
+		}
+		q.measure(event)
+	}()
 	defer q.finish()
 	q.lock()
 	raw, _ := json.Marshal(c)
@@ -118,6 +127,7 @@ func (q *request) change() {
 	}
 	q.count(q.owner+":writes", 300)
 	q.exec("insert into operation values($1,$2,$3)", q.owner, c.Op, hash[:])
+	require(!c.Delete || c.Apply == nil)
 	if c.Kind == "media" && c.Delete {
 		require(c.Rev == 0)
 		q.exec("insert into retired values($1,true,$2) on conflict do nothing", q.owner, c.ID)
@@ -125,7 +135,7 @@ func (q *request) change() {
 		check(q.row("update asset set status='trash',cleanup=now() where owner=$1 and id=$2 and target is not null returning id", q.owner, c.ID).Scan(new(string)))
 		return
 	}
-	require(one(c.Kind, "piece|task|entry|test|profile|glaze|clay"))
+	require(one(c.Kind, "piece|task|entry|test|profile|glaze|clay|preset"))
 	var rev int
 	var prior fields
 	var parent string
@@ -153,8 +163,19 @@ func (q *request) change() {
 		return
 	}
 	b := c.Body
-	require(b != nil)
+	require((b != nil) != (c.Apply != nil))
+	if c.Apply != nil {
+		require(c.Kind == "piece" && rev > 0 && c.Parent == "")
+		q.apply(c.Apply, c.ID, prior)
+		b = prior
+	}
 	valid(b, c.Kind)
+	if c.Kind == "preset" {
+		validatePreset(b)
+		if rev == 0 {
+			q.requirePro()
+		}
+	}
 	if b["cover"] != "" {
 		require(c.Kind == "piece" && uuid.MatchString(b["cover"]))
 		check(q.row("select a.id from asset a join record r on (r.owner,r.id)=(a.owner,a.target) where a.owner=$1 and a.id=$2 and a.status='ready' and (r.id=$3 or (r.kind='entry' and r.parent=$3))", q.owner, b["cover"], c.ID).Scan(new(string)))
@@ -199,7 +220,15 @@ func (q *request) change() {
 	} else {
 		q.exec("update record set rev=rev+1,updated=now(),stage_since=case when $6 then now() else stage_since end,parent=nullif($3,'')::uuid,body=$4,due=$5 where owner=$1 and id=$2", q.owner, c.ID, c.Parent, b, due, stage)
 	}
+	event = "work"
+	if c.Kind == "test" {
+		event = "experiment"
+	}
 	if stage {
+		event = "stage"
+		if rev == 0 {
+			event = "piece"
+		}
 		q.exec("insert into record(owner,id,kind,parent,body) values($1,gen_random_uuid(),'entry',$2,$3)", q.owner, c.ID, fields{"stage": b["stage"]})
 	}
 }

@@ -319,6 +319,7 @@ func TestJournal(t *testing.T) {
 	s.worker = false
 	s.db = apiPool
 	sqlExec("delete from record where owner=(select id from account where subject='bob')")
+	phaseThree(t, &s, workerPool, call, sqlExec, entry, pic)
 	out := dir + "/test.mp4"
 	if b, e := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:size=160x120:duration=1", "-c:v", "libx264", out).CombinedOutput(); e != nil {
 		t.Fatal(string(b), e)
@@ -420,6 +421,8 @@ func TestJournal(t *testing.T) {
 	s.removeIdentity = nil
 	tick()
 	assertN("select count(*) from account", 1)
+	assertN("select count(*) from provider_cleanup where scope='isolated-test'", 1)
+	assertN("select count(*) from billing", 0)
 	s.worker = false
 	s.db = apiPool
 	// A third synthetic maker has no local login. Verify account status
@@ -431,6 +434,9 @@ func TestJournal(t *testing.T) {
 		t.Fatal("disabled contributor visible")
 	}
 	sqlExec("update account set state='active' where subject='fixture-maker'")
+	s.billingConfig = billingConfig{scope: "local", features: true, sales: true, syncPlans: true, metrics: true}
+	s.now = time.Now
+	sqlExec("insert into billing(owner,scope,state,checked,valid_until,product,due) select id,'local','active',clock_timestamp(),now()+interval '1 day','synthetic',now()+interval '1 hour' from account where subject='bob'")
 	api := httptest.NewServer(&s)
 	defer api.Close()
 	if err := os.WriteFile(dir+"/photo.jpg", img.Bytes(), 0600); err != nil {

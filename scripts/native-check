@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Synthetic staging-only JS export and native project generation. No signing.
+set -euo pipefail
+cd "$(dirname "$0")/../apps/mobile"
+scratch=$(mktemp -d /tmp/clay-native.XXXXXXXX)
+trap 'rm -rf "$scratch"' EXIT
+unset GOOGLE_SERVICES_JSON EAS_BUILD_PLATFORM
+export CI=1 EXPO_OFFLINE=1 EXPO_NO_DOTENV=1 EAS_BUILD_PROFILE=beta
+export EXPO_PUBLIC_LOCAL=no EXPO_PUBLIC_ENV=staging EXPO_PUBLIC_API=https://staging.invalid
+export EXPO_PUBLIC_POLICY=https://policy.invalid EXPO_PUBLIC_SUPPORT=help@example.invalid
+export EXPO_PUBLIC_FIREBASE_KEY=fixture EXPO_PUBLIC_FIREBASE_PROJECT=fixture-staging EXPO_PUBLIC_FIREBASE_APP=fixture EXPO_PUBLIC_PROJECT_ID=fixture
+export EXPO_PUBLIC_RC_SANDBOX=yes EXPO_PUBLIC_RC_IOS=appl_example EXPO_PUBLIC_RC_ANDROID=goog_example
+node_modules/.bin/expo export --platform all --output-dir "$scratch/export"
+mkdir "$scratch/app"
+cp *.js *.json *.png *.ts *.tsx "$scratch/app/"
+ln -s "$PWD/node_modules" "$scratch/app/node_modules"
+cd "$scratch/app"
+node_modules/.bin/expo prebuild --no-install --platform all
+grep -q 'android:allowBackup="false"' android/app/src/main/AndroidManifest.xml
+grep -q 'studio.clayday.app.staging' android/app/build.gradle
+grep -q 'studio.clayday.app.staging' ios/*.xcodeproj/project.pbxproj

@@ -27,7 +27,15 @@ test("beta rejects missing or mixed credentials and uses a separate app sandbox"
     EXPO_PUBLIC_PROJECT_ID: "fixture",
     EXPO_PUBLIC_SUPPORT: "support@example.invalid",
   };
+  const keys = {
+    EXPO_PUBLIC_RC_SANDBOX: "yes",
+    EXPO_PUBLIC_RC_IOS: "appl_example",
+    EXPO_PUBLIC_RC_ANDROID: "goog_example",
+  };
+  assert.notEqual(config(keys).status, 0);
+  assert.equal(config({ ...staging, ...keys }).status, 0);
   for (const override of [
+    { ...keys, EXPO_PUBLIC_RC_IOS: "test_example" },
     { EXPO_PUBLIC_LOCAL: "yes" },
     { EXPO_PUBLIC_POLICY: "http://policy.invalid" },
     { EAS_BUILD_PROFILE: "unknown" },

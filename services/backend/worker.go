@@ -210,6 +210,9 @@ func (q *request) tick() {
 		check(e)
 	}
 	q.exec("select prune_reviews()")
+	q.exec("delete from lookup_budget where day<current_date-2")
+	q.exec("delete from billing_hint where received<now()-interval '7 days'")
+	q.exec("delete from milestone where day<current_date-90")
 	q.exec("delete from counter where period<current_date-2")
 	q.exec(`insert into delivery(owner,id,generation,token,wake)
 select r.owner,r.id,r.rev,d.token,$1 from record r join device d using(owner) join account a on a.id=r.owner

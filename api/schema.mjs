@@ -14,14 +14,74 @@ const obj = (properties, required = Object.keys(properties)) => ({
 });
 const kind = {
   ...str,
-  enum: ["profile", "piece", "entry", "test", "clay", "glaze", "task"],
+  enum: [
+    "profile",
+    "piece",
+    "entry",
+    "test",
+    "clay",
+    "glaze",
+    "task",
+    "preset",
+  ],
 };
 const fields =
-  "title note stage type technique clay glaze application cone atmosphere dimensions weight outcome failures collection tags archive event status due zone units city lat lon humidity covered push suggest dismiss source result cover lesson".split(
+  "title note stage type technique clay glaze application cone atmosphere dimensions weight outcome failures collection tags archive event status due zone units city lat lon humidity covered push suggest dismiss source result cover lesson step1 step2 step3 hours1 hours2 hours3".split(
     " ",
   );
 const choice = (values) => ({ ...str, enum: values.split(" ") });
 const schemas = {
+  Application: obj({
+    id,
+    rev: num,
+    fields: { ...list(choice("type technique clay glaze")), maxItems: 4 },
+    checks: { ...list(obj({ step: num, due: date, zone: str })), maxItems: 3 },
+  }),
+  Story: obj({
+    title: { ...str, maxLength: 48 },
+    photos: {
+      ...list(obj({ id, rev: num, photo: id })),
+      minItems: 1,
+      maxItems: 3,
+    },
+  }),
+  Plan: obj(
+    {
+      state: choice("free pending active nonrenewing grace ended review stale"),
+      checked: date,
+      until: date,
+      pro: bool,
+      limit: num,
+      consent: bool,
+      revision: num,
+      metrics: bool,
+      sales: bool,
+      sync: bool,
+      pending: bool,
+      synthetic: bool,
+    },
+    "state pro limit consent revision metrics sales sync pending synthetic".split(
+      " ",
+    ),
+  ),
+  PlanAction: obj(
+    {
+      action: choice(
+        "identify refresh optIn optOut simulate cancel refund defer",
+      ),
+      rev: num,
+      op: id,
+    },
+    ["action"],
+  ),
+  PlanResult: obj(
+    {
+      plan: ref("Plan"),
+      identity: id,
+      events: list(obj({ day: str, event: str })),
+    },
+    ["plan"],
+  ),
   Snapshot: obj(
     Object.fromEntries(
       "caption name bio type technique clay glaze cone atmosphere failures lesson outcome step1 step2 step3 step4 step5 step6"
@@ -125,6 +185,7 @@ const schemas = {
           "Zero for creation or immutable media deletion. Otherwise send the current record revision.",
       },
       delete: bool,
+      apply: ref("Application"),
     },
     ["op", "id", "kind", "rev"],
   ),
@@ -132,7 +193,7 @@ const schemas = {
     schema: num,
     records: { ...list(ref("Record")), maxItems: 100 },
   }),
-  Me: obj({ id, used: num, limit: num }),
+  Me: obj({ plan: ref("Plan"), id, used: num, limit: num }),
   Device: obj({
     token: {
       ...str,
@@ -175,6 +236,29 @@ const api = (operationId, response = "Ok", body, headers = []) => ({
   },
 });
 const paths = {
+  "/provider/revenuecat": {
+    post: {
+      ...api("revenueCat"),
+      security: [{ provider: [] }],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: { event: { type: "object" } },
+              required: ["event"],
+            },
+          },
+        },
+      },
+    },
+  },
+  "/v1/story": { post: api("story", "Media", "Story") },
+  "/v1/plan": {
+    get: api("plan", "PlanResult"),
+    post: api("planAction", "PlanResult", "PlanAction"),
+  },
   "/v1/community/query": { post: api("browse", "Community", "Discovery") },
   "/v1/community/change": { post: api("participate", "Ok", "SocialChange") },
   "/v1/community/stage": { post: api("stage", "Ok", "Media", ["id"]) },
@@ -205,10 +289,13 @@ writeFileSync(
   JSON.stringify(
     {
       openapi: "3.0.3",
-      info: { title: "Clayday", version: "1.2.0" },
+      info: { title: "Clayday", version: "1.3.0" },
       components: {
         schemas,
-        securitySchemes: { firebase: { type: "http", scheme: "bearer" } },
+        securitySchemes: {
+          provider: { type: "http", scheme: "bearer" },
+          firebase: { type: "http", scheme: "bearer" },
+        },
       },
       security: [{ firebase: [] }],
       paths,

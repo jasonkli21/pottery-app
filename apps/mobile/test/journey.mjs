@@ -45,7 +45,7 @@ const mocks = {
   "react-native-safe-area-context": 'export const SafeAreaView="SafeAreaView"',
   "expo-notifications":
     "export const addNotificationResponseReceivedListener=()=>({remove(){}})",
-  "expo-sharing": "export const shareAsync=async()=>{}",
+  "expo-sharing": "export const shareAsync=async uri=>{globalThis.shared=uri}",
   "./Media":
     'export const Player="Player",Media="Media",BeforeAfter="BeforeAfter",cache=()=>{},attach=async()=>{}',
   "./Timer": 'export const Clock="Timer",permission=async()=>false',
@@ -56,7 +56,7 @@ const mocks = {
   "expo-secure-store": "export const noop=null",
   "expo-sqlite": "export const openDatabaseSync=()=>globalThis.adapter",
   "expo-file-system":
-    "export const Paths={};export class Directory{exists=true;delete(){}};export class File extends Blob{constructor(d,id){super([globalThis.content]);this.id=id}exists=true;delete(){this.exists=false}}",
+    "export const Paths={};export class Directory{exists=true;delete(){}};export class File extends Blob{constructor(d,id){super([globalThis.content]);this.id=id;this.uri=id}write(data){globalThis.previewFile=this;this.data=data}exists=true;delete(){this.exists=false}}",
   "expo/fetch": "export const fetch=globalThis.send",
 };
 registerHooks({
@@ -67,9 +67,14 @@ registerHooks({
         shortCircuit: true,
       };
     if (
-      ["./Editor", "./ui", "./Community", "./CommunityMedia"].includes(
-        specifier,
-      )
+      [
+        "./Pro",
+        "./Plan",
+        "./Editor",
+        "./ui",
+        "./Community",
+        "./CommunityMedia",
+      ].includes(specifier)
     )
       return next(specifier + ".tsx", context);
     return next(
@@ -357,5 +362,70 @@ assert.throws(() => bob.swapSocialDraft(null, savedDraft), /disk full/);
 globalThis.adapter.runSync = write;
 assert.deepEqual(bob.read("socialDraft", null), savedDraft);
 assert.equal(bob.read("parked", null), null);
+await press("Settings");
+await press("Studio plan & privacy");
+await press("Allow activity counts");
+await settle();
+assert.equal((await bob.request("/v1/plan")).plan.consent, true);
+await press("Journal");
+await press("+ Workflow · Pro");
+await input("Name", "Throwing routine");
+await input("Clay", "Buff");
+await input("Step 1 · required", "Check foot");
+await press("Save to journal");
+await press("Studio");
+await press("View");
+await press("Apply workflow · Pro");
+await press("Throwing routine");
+await press("clay · Buff");
+lost = true;
+await press("Confirm 1 fields and 0 checks");
+assert.ok(bob.jobs()[0].change.apply);
+await press("Retry");
+assert.equal(
+  (await bob.pages("/v1/export")).find((r) => r.kind === "piece").body.clay,
+  "Buff",
+);
+await press("Journal");
+await press("History · Pro");
+await press("Clear selection");
+const pot = (await bob.pages("/v1/records")).find((r) => r.kind === "piece");
+const photo = randomUUID();
+globalThis.content = readFileSync(dir + "/photo.jpg");
+await bob.request("/v1/media", "post", bob.file(photo), {
+  "X-Clayday-id": photo,
+  "X-Clayday-target": pot.id,
+});
+await press("Settings");
+await press("Studio plan & privacy");
+await press("Check status");
+await press("Studio");
+await press("View");
+await press("Photo story · Pro");
+await input("Title · up to 48 plain English characters", "From wheel to shelf");
+await press("Include photo");
+globalThis.previewFile = undefined;
+await press("Preview story");
+for (let i = 0; i < 50 && !globalThis.previewFile; i++) await settle();
+assert.ok(globalThis.previewFile, "timed out waiting for story bytes");
+assert.equal(globalThis.previewFile.data[0], 255);
+await press("Discard preview");
+assert.equal(globalThis.previewFile.exists, false);
+assert.equal(globalThis.shared, undefined);
+globalThis.previewFile = undefined;
+await press("Preview story");
+for (let i = 0; i < 50 && !globalThis.previewFile; i++) await settle();
+assert.ok(globalThis.previewFile, "timed out waiting for story bytes");
+await press("Share image");
+await settle();
+assert.equal(globalThis.shared, globalThis.previewFile.uri);
+assert.equal(globalThis.previewFile.exists, false);
+await bob.request("/v1/change", "post", {
+  id: photo,
+  op: randomUUID(),
+  kind: "media",
+  rev: 0,
+  delete: true,
+});
 await act(async () => tree.unmount());
 db.close();

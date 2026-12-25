@@ -49,6 +49,20 @@ if (
 ) {
   throw Error("Incomplete or mixed staging build configuration");
 }
+if (
+  process.env.EXPO_PUBLIC_RC_SANDBOX ||
+  process.env.EXPO_PUBLIC_RC_IOS ||
+  process.env.EXPO_PUBLIC_RC_ANDROID
+) {
+  if (
+    !beta ||
+    production ||
+    process.env.EXPO_PUBLIC_RC_SANDBOX !== "yes" ||
+    !/^appl_[a-zA-Z0-9]+$/.test(process.env.EXPO_PUBLIC_RC_IOS || "") ||
+    !/^goog_[a-zA-Z0-9]+$/.test(process.env.EXPO_PUBLIC_RC_ANDROID || "")
+  )
+    throw Error("Only staging store sandbox keys are allowed");
+}
 const identifier =
   "studio.clayday.app" +
   (beta ? ".staging" : local ? ".local" : production ? "" : ".preview");
@@ -62,7 +76,7 @@ module.exports = {
       : production
         ? "clayday"
         : "clayday-preview",
-  version: "1.2.0",
+  version: "1.3.0",
   icon: "./icon.png",
   splash: {
     image: "./icon.png",
@@ -72,12 +86,12 @@ module.exports = {
   userInterfaceStyle: "light",
   ios: {
     bundleIdentifier: identifier,
-    buildNumber: "2",
+    buildNumber: "3",
     infoPlist: { NSAppTransportSecurity: { NSAllowsLocalNetworking: local } },
   },
   android: {
     package: identifier,
-    versionCode: 2,
+    versionCode: 3,
     blockedPermissions: local ? [] : ["android.permission.SYSTEM_ALERT_WINDOW"],
     allowBackup: false,
     ...(process.env.GOOGLE_SERVICES_JSON

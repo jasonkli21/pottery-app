@@ -30,7 +30,7 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
       - run: git diff --exit-code -- api/openapi.json apps/mobile/contract.ts
-      - run: cd apps/mobile && EXPO_PUBLIC_API=https://staging.invalid pnpm exec expo export --platform all
+      - run: scripts/native-check
       - run: |
           go install github.com/zricethezav/gitleaks/v8@v8.30.0
           make scan

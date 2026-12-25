@@ -220,6 +220,8 @@ export class Session {
     method: M = "get" as M,
     body?:
       | Change
+      | Types["Story"]
+      | Types["PlanAction"]
       | Types["Discovery"]
       | Types["SocialChange"]
       | Types["Device"]
@@ -236,11 +238,13 @@ export class Session {
     video = false,
     signal?: AbortSignal,
   ): Promise<
-    P extends "/v1/media" | "/v1/community/media" | "/v1/community/card"
-      ? M extends "get"
-        ? Uint8Array
+    P extends "/v1/story"
+      ? Uint8Array
+      : P extends "/v1/media" | "/v1/community/media" | "/v1/community/card"
+        ? M extends "get"
+          ? Uint8Array
+          : Json<P, M>
         : Json<P, M>
-      : Json<P, M>
   > {
     const token = await this.token();
     this.guard();
@@ -272,10 +276,11 @@ export class Session {
         throw new Fault(response.status, msg?.error || "Service unavailable");
       }
       const data =
-        (path === "/v1/media" ||
+        path === "/v1/story" ||
+        ((path === "/v1/media" ||
           path === "/v1/community/media" ||
           path === "/v1/community/card") &&
-        method === "get"
+          method === "get")
           ? await response.bytes()
           : await response.json();
       this.guard();
@@ -318,6 +323,13 @@ export class Session {
       "jobs",
       this.jobs().flatMap((j) => (j.id === id ? (job ? [job] : []) : [j])),
     );
+    this.notify();
+  }
+  enqueueApply(change: Change) {
+    this.write("jobs", [
+      ...this.jobs(),
+      { id: change.op, change, tries: 0, next: 0 },
+    ]);
     this.notify();
   }
   enqueue(d: Draft) {

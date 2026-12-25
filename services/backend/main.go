@@ -56,6 +56,7 @@ func must(k string) string {
 }
 
 type server struct {
+	billingConfig
 	ingress        *rate.Limiter
 	db             *pgxpool.Pool
 	local, worker  bool
@@ -167,6 +168,8 @@ func (q *request) identify() {
 		q.exec("insert into handle_hold(digest) select sha256(convert_to(handle,'UTF8')) from publication where owner=$1 and kind='profile' on conflict do nothing", q.owner)
 		q.exec("delete from edge where owner=$1", q.owner)
 		q.exec("delete from publication where owner=$1", q.owner)
+		q.exec("insert into provider_cleanup(customer,scope) select customer,scope from billing where owner=$1 and scope<>'local' on conflict do nothing", q.owner)
+		q.exec("delete from milestone where owner=$1", q.owner)
 		q.exec("update account set state='deleting' where id=$1", q.owner)
 		q.exec("delete from device where owner=$1", q.owner)
 		q.exec("update asset set status='trash',cleanup=now() where owner=$1", q.owner)
@@ -250,6 +253,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(404, "Unknown route")
 		}
 		q.tick()
+		q.reconcile()
+	} else if route == "POST /provider/revenuecat" {
+		q.webhook()
 	} else {
 		q.identify()
 		switch route {
@@ -267,6 +273,13 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case "POST /v1/community/stage":
 			q.upload()
+		case "POST /v1/plan":
+			result = q.planAction()
+		case "GET /v1/plan":
+			result = q.planExport()
+		case "POST /v1/story":
+			q.story()
+			return
 		case "POST /v1/change":
 			q.change()
 		case "POST /v1/media":
@@ -328,7 +341,7 @@ func schemaReady(ctx context.Context, db *pgxpool.Pool) bool {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var ready bool
-	return db.QueryRow(ctx, "select array_agg(version order by version)=array[1,2,3,4] from schema_version").Scan(&ready) == nil && ready
+	return db.QueryRow(ctx, "select array_agg(version order by version)=array[1,2,3,4,5] from schema_version").Scan(&ready) == nil && ready
 }
 
 func main() {
@@ -353,6 +366,7 @@ func main() {
 	if !s.local {
 		validateRuntime(cfg, mode, role)
 	}
+	s.configureBilling(mode)
 	s.db, e = pgxpool.NewWithConfig(ctx, cfg)
 	check(e)
 	defer s.db.Close()

@@ -47,6 +47,9 @@ import { Editor, fresh, names } from "./Editor";
 import { Media, cache, BeforeAfter } from "./Media";
 import { Clock, permission } from "./Timer";
 import Community, { startProcess } from "./Community";
+import { Plan, Manage, disconnect } from "./Plan";
+import { Apply, Story, Insights, Nudge } from "./Pro";
+import { entitled } from "./model";
 const tabs = ["Today", "Studio", "Capture", "Journal", "Community"];
 const when = (s: string) => new Date(s).toLocaleString();
 const latest = (a: Row, b: Row) =>
@@ -88,6 +91,7 @@ export default function Studio({ s, exit, support }: Props) {
     [inflight, setInflight] = useState(""),
     [pending, setPending] = useState(false);
 
+  const pro = entitled(me?.plan, time);
   const refresh = useCallback(
     async function sync() {
       if (!s.beginRefresh()) return;
@@ -103,6 +107,8 @@ export default function Studio({ s, exit, support }: Props) {
           );
         s.write("blocked", false);
         s.write("me", m);
+        if (m.plan?.pro && s.read("storePending", false))
+          s.write("storePending", false);
         setMe(m);
         s.setPaused(false);
         await s.drain();
@@ -122,8 +128,11 @@ export default function Studio({ s, exit, support }: Props) {
         if (e instanceof Fault && [401, 403].includes(e.code)) {
           if (s.stop.signal.aborted) return;
           s.setPaused(true);
+          disconnect(s);
           // Preserve the owner binding and pending work, but do not reopen revoked cached views.
           s.write("blocked", true);
+          const bound = s.read<Types["Me"] | null>("me", null);
+          if (bound) s.write("me", { id: bound.id });
           s.write("rows", []);
           setWeather(undefined);
           setRows([]);
@@ -175,6 +184,7 @@ export default function Studio({ s, exit, support }: Props) {
       clearInterval(timer);
       s.subscribe(() => {});
       s.stop.abort();
+      disconnect(s);
     };
   }, [s, refresh]);
   const profile = rows.find((r) => r.kind === "profile"),
@@ -573,6 +583,31 @@ export default function Studio({ s, exit, support }: Props) {
       <>
         <H>{r.body.title || names[r.kind]}</H>
         {linked && open(linked)}
+        {r.kind === "preset" && (
+          <B
+            title="Duplicate workflow · Pro"
+            on={() =>
+              pro
+                ? edit({
+                    ...fresh("preset"),
+                    body: { ...r.body, title: "Copy · " + r.body.title },
+                  })
+                : go("Plan")
+            }
+          />
+        )}
+        {r.kind === "piece" && (
+          <RowBox>
+            <B
+              title="Apply workflow · Pro"
+              on={() => go(pro ? "Apply" : "Plan")}
+            />
+            <B
+              title="Photo story · Pro"
+              on={() => go(pro ? "Story" : "Plan")}
+            />
+          </RowBox>
+        )}
         {r.kind === "piece" && (
           <>
             <Label>
@@ -658,7 +693,7 @@ export default function Studio({ s, exit, support }: Props) {
     const all = rows.filter((r) =>
       studio
         ? r.kind === "piece" && (r.body.archive === "yes") === archive
-        : ["test", "glaze", "clay"].includes(r.kind),
+        : ["test", "glaze", "clay", "preset"].includes(r.kind),
     );
     const matches = all.filter(
       (r) =>
@@ -681,6 +716,15 @@ export default function Studio({ s, exit, support }: Props) {
     return (
       <>
         <H>{screen}</H>
+        {!studio && (
+          <RowBox>
+            <B
+              title="+ Workflow · Pro"
+              on={() => (pro ? edit(fresh("preset")) : go("Plan"))}
+            />
+            <B title="History · Pro" on={() => go(pro ? "History" : "Plan")} />
+          </RowBox>
+        )}
         {!studio && (
           <RowBox>
             {(["test", "clay", "glaze"] as const).map((k) => (
@@ -802,6 +846,7 @@ export default function Studio({ s, exit, support }: Props) {
             day: "numeric",
           })}
         </Label>
+        {pro && <Nudge s={s} rows={rows} now={time} />}
         <H>{prefs.title ? "Today at " + prefs.title : "Today in the studio"}</H>
         <RowBox>
           <B title="+ Check" on={() => edit(fresh("task"))} />
@@ -955,7 +1000,10 @@ export default function Studio({ s, exit, support }: Props) {
         {jobs.map((j) => (
           <Card key={j.id}>
             <Label>
-              {j.change?.body?.title ||
+              {(j.change?.apply
+                ? "Workflow → " + (find(j.change.id)?.body.title || "piece")
+                : "") ||
+                j.change?.body?.title ||
                 j.change?.body?.note ||
                 find(j.target || "")?.body.title ||
                 "Attachment"}
@@ -988,8 +1036,18 @@ export default function Studio({ s, exit, support }: Props) {
                       Server copy ·{" "}
                       {JSON.stringify(find(j.change.id)?.body || "Absent")}
                     </P>
-                    <P>Your changes · {JSON.stringify(j.change.body)}</P>
-                    <B title="Review as new draft" on={() => reapply(j)} />
+                    <P>
+                      Your changes ·{" "}
+                      {JSON.stringify(j.change.apply || j.change.body)}
+                    </P>
+                    {j.change.apply ? (
+                      <P>
+                        Cancel this request and preview again to change the
+                        selection.
+                      </P>
+                    ) : (
+                      <B title="Review as new draft" on={() => reapply(j)} />
+                    )}
                   </>
                 )}
               </>
@@ -1012,6 +1070,7 @@ export default function Studio({ s, exit, support }: Props) {
   }
   async function exportData(community = false) {
     const records = community ? undefined : await s.pages("/v1/export");
+    const account = community ? undefined : await s.request("/v1/plan");
     const publications: Types["Publication"][] = [];
     let connections: Types["Community"]["edges"];
     let social: Types["Community"] | undefined;
@@ -1038,7 +1097,8 @@ export default function Studio({ s, exit, support }: Props) {
       await f.write(
         JSON.stringify(
           {
-            schema: 2,
+            schema: 3,
+            account,
             records,
             publications: community ? publications : undefined,
             terms: social?.terms,
@@ -1058,6 +1118,7 @@ export default function Studio({ s, exit, support }: Props) {
     return (
       <>
         <H>Settings</H>
+        <B title="Studio plan & privacy" on={() => go("Plan")} />
         <Card>
           <Label>PRIVATE JOURNAL</Label>
           <P>
@@ -1095,6 +1156,9 @@ export default function Studio({ s, exit, support }: Props) {
           <P>
             {Math.ceil((me?.used || 0) / 100000) / 10} MB used or reserved of{" "}
             {(me?.limit || 0) / 1000000} MB
+            {me && me.used >= me.limit
+              ? " · Existing files are safe. Remove attachments from a piece or withdraw and delete retained community copies, then wait for cleanup before adding more."
+              : ""}
           </P>
           <B
             title={"Sync · " + jobs.length + " pending"}
@@ -1135,6 +1199,11 @@ export default function Studio({ s, exit, support }: Props) {
         <Card>
           <H>Delete account</H>
           <P>
+            Deleting Clayday does not cancel a store subscription. Manage
+            renewal separately in the purchasing store.
+          </P>
+          <Manage />
+          <P>
             Immediately blocks access and removes community work. Your records,
             media and identity are queued for removal. Backups may persist for
             30 days.
@@ -1153,7 +1222,7 @@ export default function Studio({ s, exit, support }: Props) {
             on={() =>
               ask(
                 "Permanently delete account?",
-                "All work, including pending changes, will be lost.",
+                "All work, including pending changes, will be lost. Store subscriptions continue until canceled separately.",
                 () => run(() => logout(true)),
               )
             }
@@ -1246,6 +1315,7 @@ export default function Studio({ s, exit, support }: Props) {
         <>
           {!demo && typeof s.user !== "string" && (
             <Card>
+              <Manage />
               <Field label="Password" secret v={password} set={setPassword} />
               <B
                 title="Sign in again and keep drafts"
@@ -1268,7 +1338,7 @@ export default function Studio({ s, exit, support }: Props) {
                 on={() =>
                   ask(
                     "Delete account and all work?",
-                    "This also removes your login if you have not joined a studio.",
+                    "This removes your login. Store subscriptions continue until you cancel separately.",
                     () => run(() => logout(true)),
                   )
                 }
@@ -1280,6 +1350,43 @@ export default function Studio({ s, exit, support }: Props) {
         </>
       ) : screen === "Today" ? (
         today()
+      ) : screen === "Plan" ||
+        (["Story", "Apply", "History"].includes(screen) && !pro) ? (
+        me.plan ? (
+          <Plan
+            s={s}
+            p={me.plan}
+            refresh={refresh}
+            support={support}
+            close={() => go("Today")}
+          />
+        ) : (
+          <P>Connect to check plan status.</P>
+        )
+      ) : screen === "Story" ? (
+        current ? (
+          <Story s={s} target={current} rows={rows} />
+        ) : (
+          <P>Piece removed.</P>
+        )
+      ) : screen === "Apply" ? (
+        current ? (
+          <Apply
+            now={time}
+            key={current.id + current.rev}
+            s={s}
+            target={current}
+            rows={rows}
+            done={() => {
+              go("Sync");
+              void refresh();
+            }}
+          />
+        ) : (
+          <P>Piece removed.</P>
+        )
+      ) : screen === "History" ? (
+        <Insights s={s} rows={rows} now={time} />
       ) : screen === "Settings" ? (
         settings()
       ) : screen === "Sync" ? (

@@ -22,7 +22,7 @@ check-generated:
 verify: check-generated test
 	cd services/backend && go vet ./... && test -z "$$(gofmt -l *.go)"
 	cd apps/mobile && pnpm check
-	bash -n scripts/local && bash -n scripts/integration && bash -n infra/stage && bash -n scripts/smoke
+	bash -n scripts/local && bash -n scripts/integration && bash -n infra/stage && bash -n scripts/smoke && bash -n scripts/native-check
 scan:
 	cd services/backend && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 	cd apps/mobile && pnpm audit --audit-level high

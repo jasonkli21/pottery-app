@@ -19,7 +19,10 @@ migrate)
   if [ "$(psql "$DATABASE_URL" -XAtc 'select max(version) from schema_version')" = 3 ]; then
     psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 -f services/backend/migrations/004.sql
   fi
-  test "$(psql "$DATABASE_URL" -XAtc "select max(version) from schema_version")" = 4;;
+  if [ "$(psql "$DATABASE_URL" -XAtc 'select max(version) from schema_version')" = 4 ]; then
+    psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 -f services/backend/migrations/005.sql
+  fi
+  test "$(psql "$DATABASE_URL" -XAtc "select max(version) from schema_version")" = 5;;
 review)
   cd services/backend
   ROLE=review go run .;;

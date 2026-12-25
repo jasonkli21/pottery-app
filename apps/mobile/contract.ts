@@ -4,6 +4,54 @@
  */
 
 export interface paths {
+    "/provider/revenuecat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["revenueCat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/story": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["story"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["plan"];
+        put?: never;
+        post: operations["planAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/community/query": {
         parameters: {
             query?: never;
@@ -202,6 +250,61 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Application: {
+            /** Format: uuid */
+            id: string;
+            rev: number;
+            fields: ("type" | "technique" | "clay" | "glaze")[];
+            checks: {
+                step: number;
+                /** Format: date-time */
+                due: string;
+                zone: string;
+            }[];
+        };
+        Story: {
+            title: string;
+            photos: {
+                /** Format: uuid */
+                id: string;
+                rev: number;
+                /** Format: uuid */
+                photo: string;
+            }[];
+        };
+        Plan: {
+            /** @enum {string} */
+            state: "free" | "pending" | "active" | "nonrenewing" | "grace" | "ended" | "review" | "stale";
+            /** Format: date-time */
+            checked?: string;
+            /** Format: date-time */
+            until?: string;
+            pro: boolean;
+            limit: number;
+            consent: boolean;
+            revision: number;
+            metrics: boolean;
+            sales: boolean;
+            sync: boolean;
+            pending: boolean;
+            synthetic: boolean;
+        };
+        PlanAction: {
+            /** @enum {string} */
+            action: "identify" | "refresh" | "optIn" | "optOut" | "simulate" | "cancel" | "refund" | "defer";
+            rev?: number;
+            /** Format: uuid */
+            op?: string;
+        };
+        PlanResult: {
+            plan: components["schemas"]["Plan"];
+            /** Format: uuid */
+            identity?: string;
+            events?: {
+                day: string;
+                event: string;
+            }[];
+        };
         Snapshot: {
             caption?: string;
             name?: string;
@@ -335,6 +438,12 @@ export interface components {
             result?: string;
             cover?: string;
             lesson?: string;
+            step1?: string;
+            step2?: string;
+            step3?: string;
+            hours1?: string;
+            hours2?: string;
+            hours3?: string;
         };
         Asset: {
             /** Format: uuid */
@@ -345,7 +454,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            kind: "profile" | "piece" | "entry" | "test" | "clay" | "glaze" | "task";
+            kind: "profile" | "piece" | "entry" | "test" | "clay" | "glaze" | "task" | "preset";
             parent: string;
             body: components["schemas"]["Body"];
             rev: number;
@@ -363,18 +472,20 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            kind: "profile" | "piece" | "entry" | "test" | "clay" | "glaze" | "task" | "media";
+            kind: "profile" | "piece" | "entry" | "test" | "clay" | "glaze" | "task" | "preset" | "media";
             parent?: string;
             body?: components["schemas"]["Body"];
             /** @description Zero for creation or immutable media deletion. Otherwise send the current record revision. */
             rev: number;
             delete?: boolean;
+            apply?: components["schemas"]["Application"];
         };
         Page: {
             schema: number;
             records: components["schemas"]["Record"][];
         };
         Me: {
+            plan: components["schemas"]["Plan"];
             /** Format: uuid */
             id: string;
             used: number;
@@ -407,6 +518,137 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    revenueCat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    event: Record<string, never>;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description 401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    story: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Story"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "video/mp4": string;
+                };
+            };
+            /** @description 401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResult"];
+                };
+            };
+            /** @description 401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    planAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanAction"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResult"];
+                };
+            };
+            /** @description 401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     browse: {
         parameters: {
             query?: never;

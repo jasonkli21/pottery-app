@@ -8,7 +8,7 @@ for role in worker api; do
   common="R2_ACCESS=r2-$role-access:$SECRET_VERSION,R2_SECRET=r2-$role-secret:$SECRET_VERSION,R2_BUCKET=r2-bucket:$SECRET_VERSION,R2_ACCOUNT=r2-account:$SECRET_VERSION"
   args=(--invoker-iam-check --no-allow-unauthenticated --ingress internal --max-instances 1)
   keys="$common,DATABASE_URL=db-$role:$SECRET_VERSION"
-  flags="ROLE=$role,MODE=staging,GOOGLE_CLOUD_PROJECT=$project,FIREBASE_PROJECT=$project,WEATHER=off,ADMISSION=off,UPLOAD=off,CLIPS=off,COMMUNITY=off,SOCIAL_WRITE=off,PUBLISH=off,SOCIAL_CLIPS=off,MODERATION=off"
+  flags="ROLE=$role,MODE=staging,GOOGLE_CLOUD_PROJECT=$project,FIREBASE_PROJECT=$project,WEATHER=off,ADMISSION=off,UPLOAD=off,CLIPS=off,COMMUNITY=off,SOCIAL_WRITE=off,PUBLISH=off,SOCIAL_CLIPS=off,MODERATION=off,SALES=off,RECONCILE=off,WEBHOOK=off,PRO=off,PRO_STORAGE=off,METRICS=off"
   if [[ $role == api ]]; then
     args=(--allow-unauthenticated --ingress all --max-instances 2)
   else

@@ -209,7 +209,7 @@ func (q *request) upload() {
 		q.count(q.owner+":upload", 20)
 		q.exec("select pg_advisory_xact_lock(402)")
 		var ok bool
-		check(q.row("select coalesce(sum(bytes),0)+$2::bigint<=8000000000 and coalesce(sum(bytes) filter(where owner=$1),0)+$2::bigint<=100000000 and count(*) filter(where owner=$1 and (target::text=$3 or ($3='' and staged and cleanup is not null)))<12 and count(*) filter(where owner=$1)<500 from asset", q.owner, limit+300000, target).Scan(&ok))
+		check(q.row("select coalesce(sum(bytes),0)+$2::bigint<=8000000000 and coalesce(sum(bytes) filter(where owner=$1),0)+$2::bigint<=$4::bigint and count(*) filter(where owner=$1 and (target::text=$3 or ($3='' and staged and cleanup is not null)))<12 and count(*) filter(where owner=$1)<500 from asset", q.owner, limit+300000, target, q.policy().Limit).Scan(&ok))
 		if !ok {
 			fail(507, "Storage or attachment limit. Remove older media or wait for cleanup.")
 		}

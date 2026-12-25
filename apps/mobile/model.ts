@@ -131,3 +131,94 @@ export function timerForPiece(t: Timer, parent: string) {
 export function snooze(due: number, now: number) {
   return new Date(Math.max(due, now) + 3600000).toISOString();
 }
+
+export function entitled(plan: Types["Plan"] | undefined, now: number) {
+  if (!plan?.pro || !plan.checked || !plan.until) return false;
+  const age = now - Date.parse(plan.checked);
+  return age >= 0 && age < 86400000 && now < Date.parse(plan.until);
+}
+export function normalizeWeight(value?: string) {
+  const match = value?.trim().match(/^(\d+(?:\.\d+)?)\s*(g|kg|oz|lb)$/i);
+  if (!match) return value;
+  const unit = match[2].toLowerCase() as "kg" | "g" | "oz" | "lb";
+  const grams =
+    Number(match[1]) *
+    { kg: 1000, g: 1, oz: 28.349523125, lb: 453.59237 }[unit];
+  return grams > 0 && grams < 1e7
+    ? value + " (≈ " + Number(grams.toFixed(1)) + " g)"
+    : value;
+}
+export function history(rows: Row[], filters: Body, days: number, now: number) {
+  return rows.filter(
+    (r) =>
+      ["piece", "test"].includes(r.kind) &&
+      Date.parse(r.created) <= now &&
+      (!days || Date.parse(r.created) >= now - days * 86400000) &&
+      Object.entries(filters).every(([k, v]) => {
+        if (!v) return true;
+        if (k === "outcome") return (r.body.outcome || "Unknown") === v;
+        return r.body[k as keyof Body]
+          ?.toLowerCase()
+          .includes(v.trim().toLowerCase());
+      }),
+  );
+}
+// Only unambiguous adjacent, immutable stage records. No open intervals.
+export function intervals(
+  rows: Row[],
+  matches: Row[],
+  from: string,
+  to: string,
+  now: number,
+) {
+  const byPiece = new Map<string, Row[]>();
+  for (const r of rows)
+    if (r.kind === "entry" && r.body.stage) {
+      const seq = byPiece.get(r.parent) || [];
+      seq.push(r);
+      byPiece.set(r.parent, seq);
+    }
+  const times: number[] = [];
+  for (const r of matches) {
+    if (
+      r.kind !== "piece" ||
+      ["Failed", "Abandoned"].includes(r.body.stage || "") ||
+      r.body.outcome === "Failure"
+    )
+      continue;
+    const events = (byPiece.get(r.id) || []).sort(
+      (a, b) => Date.parse(a.created) - Date.parse(b.created),
+    );
+    const names = events.map((e) => e.body.stage);
+    const start = names.indexOf(from),
+      end = names.indexOf(to);
+    if (
+      start < 0 ||
+      end !== start + 1 ||
+      names.lastIndexOf(from) !== start ||
+      names.lastIndexOf(to) !== end ||
+      names.some((x) => x === "Failed" || x === "Abandoned")
+    )
+      continue;
+    const a = Date.parse(events[start].created),
+      b = Date.parse(events[end].created),
+      hours = (b - a) / 3600000;
+    if (b <= now && hours >= 1 && hours <= 2160) times.push(hours);
+  }
+  times.sort((a, b) => a - b);
+  const n = times.length;
+  return {
+    n,
+    summary:
+      n < 3
+        ? ""
+        : Math.round(times[0]) +
+          "–" +
+          Math.round(times[n - 1]) +
+          " h · median " +
+          Math.round(
+            (times[Math.floor((n - 1) / 2)] + times[Math.floor(n / 2)]) / 2,
+          ) +
+          " h",
+  };
+}
