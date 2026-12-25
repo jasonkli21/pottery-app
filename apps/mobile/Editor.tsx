@@ -73,7 +73,7 @@ export function Editor({
   discard,
 }: {
   d: Draft;
-  update: (v: Draft) => void;
+  update: (v: Draft) => boolean;
   s: Session;
   rows: Row[];
   save: (d: Draft) => void;
@@ -166,7 +166,11 @@ export function Editor({
             optional.
           </P>
           {Platform.OS === "android" && (
-            <B title="Recover interrupted capture" on={() => pick("Recover")} />
+            <B
+              disabled={busy}
+              title="Recover interrupted capture"
+              on={() => pick("Recover")}
+            />
           )}
           {d.files.map((a) => (
             <Media
@@ -175,8 +179,11 @@ export function Editor({
               s={s}
               local
               remove={() => {
-                update({ ...d, files: d.files.filter((f) => f !== a) });
-                s.file(a.id).delete();
+                if (
+                  update({ ...d, files: d.files.filter((f) => f !== a) }) &&
+                  s.file(a.id).exists
+                )
+                  s.file(a.id).delete();
               }}
             />
           ))}

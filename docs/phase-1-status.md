@@ -1,4 +1,8 @@
-# Clayday Phase 1 review packet
+# Clayday Phase 1 status
+
+**Current assessment** [Independent review and remediation](phase-1-review.md) supersedes the implementation ledger below. Engineering is conditional. Private beta is blocked. Run migration 002, reapply grants and coordinate API 1.1 with rebuilt clients before any staging evaluation. The following baseline describes the original implementation session only.
+
+## Historical implementation packet
 
 **2026-12-25 · Ready for independent code review and controlled device evaluation. Invite release blocked.** Local workflows passed the checks below. No service was provisioned, no production or staging deployment was run, no build was published, no real user data was used and no Phase 2 feature was started.
 

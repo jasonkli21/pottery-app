@@ -25,14 +25,18 @@ type change struct {
 
 func (q *request) me() any {
 	var used int64
-	check(q.db.QueryRow(q, "select coalesce(sum(bytes),0)::bigint from asset where owner=$1", q.owner).Scan(&used))
+	q.begin()
+	defer q.finish()
+	q.activeRead()
+	check(q.row("select coalesce(sum(bytes),0)::bigint from asset where owner=$1", q.owner).Scan(&used))
 	return M{"id": q.owner, "used": used, "limit": quota}
 }
 func (q *request) list() any {
-	cursor := q.r.URL.Query().Get("after")
+	cursor := q.r.Header.Get("X-Clayday-after")
 	require(cursor == "" || uuid.MatchString(cursor))
 	q.begin()
 	defer q.finish()
+	q.activeRead()
 	if q.r.URL.Path == "/v1/export" {
 		q.count(q.owner+":export", 120)
 	}
@@ -59,6 +63,10 @@ func valid(b fields, kind string) {
 	if kind != "profile" && kind != "entry" {
 		require(strings.TrimSpace(b["title"]) != "" && len(b["title"]) <= 200)
 	}
+	for _, k := range []string{"push", "covered", "archive", "suggest"} {
+		require(b[k] == "" || one(b[k], "yes|no"))
+	}
+	require(b["units"] == "" || one(b["units"], "Metric|US"))
 	if kind == "piece" {
 		require(one(b["stage"], "Forming|Leather-hard check|Trimming|Drying|Bone-dry check|Bisque|Glazing|Glaze firing|Complete|Failed|Abandoned"))
 	}
@@ -89,7 +97,7 @@ func valid(b fields, kind string) {
 	}
 }
 func (q *request) change() {
-	var c change
+	c := change{Rev: -1}
 	q.decode(&c)
 	require(uuid.MatchString(c.Op) && uuid.MatchString(c.ID) && c.ID != "00000000-0000-0000-0000-000000000000" && c.Rev >= 0)
 	q.begin()
@@ -111,6 +119,9 @@ func (q *request) change() {
 	q.count(q.owner+":writes", 300)
 	q.exec("insert into operation values($1,$2,$3)", q.owner, c.Op, hash[:])
 	if c.Kind == "media" && c.Delete {
+		require(c.Rev == 0)
+		q.exec("insert into retired values($1,true,$2) on conflict do nothing", q.owner, c.ID)
+		q.exec("update record set body=body-'cover',rev=rev+1,updated=now() where owner=$1 and kind='piece' and body->>'cover'=$2", q.owner, c.ID)
 		check(q.row("update asset set status='trash',cleanup=now() where owner=$1 and id=$2 returning id", q.owner, c.ID).Scan(new(string)))
 		return
 	}
@@ -133,6 +144,9 @@ func (q *request) change() {
 	if c.Delete {
 		require(rev > 0 && c.Kind != "profile")
 		q.exec("update record set parent=null,rev=rev+1,updated=now() where owner=$1 and parent=$2 and kind='test'", q.owner, c.ID)
+		q.exec("insert into retired select owner,false,id from record where owner=$1 and (id=$2 or parent=$2) on conflict do nothing", q.owner, c.ID)
+		q.exec("insert into retired select owner,true,id from asset where owner=$1 and (target=$2 or target in(select id from record where owner=$1 and parent=$2)) on conflict do nothing", q.owner, c.ID)
+		q.exec("update record set body=body-'cover',rev=rev+1,updated=now() where owner=$1 and kind='piece' and body->>'cover' in (select id::text from asset where owner=$1 and target=$2)", q.owner, c.ID)
 		q.exec("update asset set target=null,status='trash',cleanup=now() where owner=$1 and (target=$2 or target in(select id from record where owner=$1 and parent=$2))", q.owner, c.ID)
 		q.exec("delete from record where owner=$1 and parent=$2", q.owner, c.ID)
 		q.exec("delete from record where owner=$1 and id=$2", q.owner, c.ID)
@@ -141,6 +155,10 @@ func (q *request) change() {
 	b := c.Body
 	require(b != nil)
 	valid(b, c.Kind)
+	if b["cover"] != "" {
+		require(c.Kind == "piece" && uuid.MatchString(b["cover"]))
+		check(q.row("select a.id from asset a join record r on (r.owner,r.id)=(a.owner,a.target) where a.owner=$1 and a.id=$2 and a.status='ready' and (r.id=$3 or (r.kind='entry' and r.parent=$3))", q.owner, b["cover"], c.ID).Scan(new(string)))
+	}
 	if c.Parent != "" {
 		require(uuid.MatchString(c.Parent) && one(c.Kind, "entry|task|test"))
 		check(q.row("select id from record where owner=$1 and id=$2 and kind='piece'", q.owner, c.Parent).Scan(new(string)))
@@ -172,6 +190,7 @@ func (q *request) change() {
 		}
 	}
 	if rev == 0 {
+		q.available(c.ID, false)
 		tag, e := q.tx.Exec(q, "insert into record(owner,id,kind,parent,body,due) values($1,$2,$3,nullif($4,'')::uuid,$5,$6) on conflict do nothing", q.owner, c.ID, c.Kind, c.Parent, b, due)
 		check(e)
 		if tag.RowsAffected() == 0 {
@@ -182,5 +201,13 @@ func (q *request) change() {
 	}
 	if stage {
 		q.exec("insert into record(owner,id,kind,parent,body) values($1,gen_random_uuid(),'entry',$2,$3)", q.owner, c.ID, fields{"stage": b["stage"]})
+	}
+}
+
+func (q *request) available(id string, media bool) {
+	var retired bool
+	check(q.row("select exists(select from retired where owner=$1 and media=$2 and id=$3)", q.owner, media, id).Scan(&retired))
+	if retired {
+		fail(409, "Deleted identifier. Save as a new item.")
 	}
 }

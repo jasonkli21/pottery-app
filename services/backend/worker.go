@@ -18,14 +18,15 @@ import (
 func (q *request) device() {
 	var d struct {
 		Token  string
-		Remove bool
+		Remove *bool
 	}
 	q.decode(&d)
 	require(regexp.MustCompile(`^(Expo|Exponent)PushToken\[[A-Za-z0-9_-]{4,160}\]$`).MatchString(d.Token))
 	q.begin()
 	defer q.finish()
 	q.lock()
-	if d.Remove {
+	require(d.Remove != nil)
+	if *d.Remove {
 		q.exec("delete from device where owner=$1 and token=$2", q.owner, d.Token)
 		return
 	}
@@ -71,6 +72,7 @@ func (q *request) weather() any {
 		fail(503, "Weather paused")
 	}
 	q.begin()
+	q.activeRead()
 	var b fields
 	check(q.row("select body from record where owner=$1 and kind='profile'", q.owner).Scan(&b))
 	require(b["lat"] != "" && b["lon"] != "")
@@ -127,13 +129,18 @@ func (q *request) deliver() bool {
 	defer q.finish()
 	var id, owner, token, ticket string
 	var tries int
+	var due time.Time
 	now := q.now()
-	e := q.row(`select d.owner,d.id,d.token,coalesce(ticket,''),tries from delivery d join record r using(owner,id) join account a on a.id=d.owner
-where wake<=$1 and generation=r.rev and r.due<=$1 and a.state='active' order by wake limit 1 for update of d,r,a skip locked`, now).Scan(&owner, &id, &token, &ticket, &tries)
+	e := q.row(`select d.owner,d.id,d.token,coalesce(ticket,''),tries,r.due from delivery d join record r using(owner,id) join account a on a.id=d.owner
+where wake<=$1 and generation=r.rev and r.due<=$1 and a.state='active' order by wake limit 1 for update of d,r,a skip locked`, now).Scan(&owner, &id, &token, &ticket, &tries, &due)
 	if e == pgx.ErrNoRows {
 		return false
 	}
 	check(e)
+	if ticket == "" && !due.After(now.Add(-24*time.Hour)) {
+		q.exec("update delivery set wake=null,state='expired' where owner=$1 and id=$2 and token=$3", owner, id, token)
+		return true
+	}
 	res := q.push(token, ticket)
 	tries++
 	var wake *time.Time
@@ -162,31 +169,34 @@ where wake<=$1 and generation=r.rev and r.due<=$1 and a.state='active' order by 
 func (q *request) clean() bool {
 	q.begin()
 	defer q.finish()
-	var key string
-	e := q.row("select object_id from asset where cleanup<=now() order by cleanup limit 1 for update skip locked").Scan(&key)
+	var key, owner string
+	e := q.row("select object_id,owner from asset where cleanup<=now() order by cleanup limit 1 for update skip locked").Scan(&key, &owner)
 	if e == pgx.ErrNoRows {
 		return false
 	}
 	check(e)
 	for _, k := range []string{key, key + ".jpg"} {
-		if q.files.remove(q, k) != nil {
-			q.exec("update asset set cleanup=now()+interval '10 minutes' where object_id=$1", key)
+		ctx, cancel := context.WithTimeout(q, 4*time.Second)
+		err := q.files.remove(ctx, k)
+		cancel()
+		if err != nil {
+			q.exec("update asset set cleanup=now()+interval '10 minutes' where object_id=$1 and owner=$2", key, owner)
 			slog.Warn("cleanup retry")
 			return true
 		}
 	}
-	q.exec("delete from asset where object_id=$1", key)
+	q.exec("delete from asset where object_id=$1 and owner=$2", key, owner)
 	return true
 }
 func (q *request) tick() {
-	for i := 0; i < 10 && q.clean(); i++ {
-	}
 	q.begin()
 	var owner, uid string
 	e := q.row("select id,subject from account where state='deleting' and retry<=now() and not exists(select from asset where owner=account.id) limit 1 for update skip locked").Scan(&owner, &uid)
 	if e == nil {
 		if !q.local {
-			e = q.auth.DeleteUser(q, uid)
+			ctx, cancel := context.WithTimeout(q, 5*time.Second)
+			e = q.auth.DeleteUser(ctx, uid)
+			cancel()
 		}
 		if e == nil || auth.IsUserNotFound(e) {
 			q.exec("delete from record where owner=$1 and parent is not null", owner)
@@ -205,9 +215,11 @@ select r.owner,r.id,r.rev,d.token,$1 from record r join device d using(owner) jo
 where r.due<=$1 and r.due>$1::timestamptz-interval '1 day' and d.owner=r.owner and a.state='active'
 and exists(select from record p where p.owner=r.owner and p.kind='profile' and p.body->>'push'='yes')
 and not exists(select from delivery x where (x.owner,x.id,x.generation,x.token)=(r.owner,r.id,r.rev,d.token))
-order by r.due limit 50 on conflict do nothing`, q.now())
+order by r.due limit 50 for share of r,d,a skip locked on conflict do nothing`, q.now())
 	q.commit()
 	for i := 0; i < 6 && q.deliver(); i++ {
+	}
+	for i := 0; i < 10 && q.clean(); i++ {
 	}
 	var due, expired, failed int
 	check(q.db.QueryRow(q, "select (select count(*) from delivery where wake<now()),(select count(*) from asset where cleanup<now()),(select count(*) from delivery where state='failed')").Scan(&due, &expired, &failed))

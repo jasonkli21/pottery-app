@@ -84,14 +84,20 @@ func (q *request) decode(v any) {
 	require(d.Decode(new(any)) == io.EOF)
 }
 func (q *request) count(bucket string, max int) {
+	q.charge(bucket, 1, max)
+}
+func (q *request) charge(bucket string, amount, max int) {
 	var n int
-	check(q.row("insert into counter(bucket) values($1) on conflict(bucket,period) do update set n=counter.n+1 returning n", bucket).Scan(&n))
+	check(q.row("insert into counter(bucket,n) values($1,$2) on conflict(bucket,period) do update set n=counter.n+excluded.n returning n", bucket, amount).Scan(&n))
 	if n > max {
 		fail(429, "Daily limit reached. Try again tomorrow UTC.")
 	}
 }
 func (q *request) lock() {
 	check(q.row("select id from account where id=$1 and state='active' for update", q.owner).Scan(new(string)))
+}
+func (q *request) activeRead() {
+	check(q.row("select id from account where id=$1 and state='active' for share", q.owner).Scan(new(string)))
 }
 func (q *request) identify() {
 	h := q.r.Header.Get("Authorization")
@@ -121,6 +127,7 @@ func (q *request) identify() {
 		email = strings.ToLower(email)
 		recent = t.AuthTime > q.now().Unix()-300
 	}
+	require(q.r.URL.RawQuery == "")
 	q.begin()
 	var state string
 	find := func() error {
@@ -147,7 +154,7 @@ func (q *request) identify() {
 		fail(403, "Account unavailable or deletion pending")
 	}
 	check(e)
-	if q.r.Method != "DELETE" {
+	if q.r.Method != "DELETE" || q.r.URL.Path != "/v1/me" {
 		q.count(q.owner+":requests", 4000)
 	}
 	q.commit()
@@ -232,15 +239,19 @@ var loop = regexp.MustCompile(`^(localhost|127\.0\.0\.1)$`)
 
 func config(local bool, dsn string) *pgxpool.Config {
 	u, e := url.Parse(dsn)
-	check(e)
+	if e != nil {
+		panic("invalid database URL")
+	}
 	c, e := pgxpool.ParseConfig(dsn)
-	check(e)
+	if e != nil {
+		panic("invalid database configuration")
+	}
 	cc := c.ConnConfig
 	if len(cc.Fallbacks) > 0 || u.Hostname() != cc.Host || u.Scheme != "postgresql" || env("PGSERVICE") != "" || env("PGHOSTADDR") != "" {
 		panic("unsafe database")
 	}
 	if local {
-		if env("K_SERVICE") != "" || env("K_REVISION") != "" || !loop.MatchString(cc.Host) || cc.Database != "clayday" {
+		if env("K_SERVICE") != "" || env("K_REVISION") != "" || env("CLOUD_RUN_JOB") != "" || !loop.MatchString(cc.Host) || cc.Database != "clayday" {
 			panic("unsafe local configuration")
 		}
 	} else if env("FIREBASE_AUTH_EMULATOR_HOST") != "" || env("STORAGE_EMULATOR_HOST") != "" || !strings.HasSuffix(cc.Host, ".neon.tech") || !strings.Contains(cc.Host, "-pooler.") || u.RawQuery != "sslmode=verify-full" || cc.TLSConfig == nil || cc.TLSConfig.InsecureSkipVerify {
@@ -254,6 +265,15 @@ func config(local bool, dsn string) *pgxpool.Config {
 	cc.ConnectTimeout = 5 * time.Second
 	return c
 }
+func validateRuntime(cfg *pgxpool.Config, mode, role string) {
+	cc := cfg.ConnConfig
+	project := must("FIREBASE_PROJECT")
+	if cc.User != "clayday_"+role || cc.Password == "" || cc.Database == "" ||
+		env("GOOGLE_CLOUD_PROJECT") != project || strings.HasSuffix(project, "-staging") != (mode == "staging") ||
+		env("K_SERVICE") != "clayday-"+role {
+		panic("invalid runtime identity")
+	}
+}
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -265,7 +285,11 @@ func main() {
 	}
 	s := &server{ingress: rate.NewLimiter(35, 70), local: mode == "local", worker: role == "worker", slots: make(chan struct{}, 1), now: time.Now}
 	var e error
-	s.db, e = pgxpool.NewWithConfig(ctx, config(s.local, must("DATABASE_URL")))
+	cfg := config(s.local, must("DATABASE_URL"))
+	if !s.local {
+		validateRuntime(cfg, mode, role)
+	}
+	s.db, e = pgxpool.NewWithConfig(ctx, cfg)
 	check(e)
 	defer s.db.Close()
 	addr := ":" + must("PORT")
@@ -273,9 +297,6 @@ func main() {
 		addr = "127.0.0.1" + addr
 		s.files = disk(must("OBJECT_DIR"))
 	} else {
-		if env("K_SERVICE") != "clayday-"+role {
-			panic("use designated Cloud Run service")
-		}
 		for _, key := range []string{"ADMISSION", "UPLOAD", "CLIPS", "WEATHER"} {
 			if !one(must(key), "on|off") {
 				panic("invalid switch")

@@ -30,6 +30,7 @@ globalThis.adapter = {
   },
 };
 globalThis.send = async (url, opts) => {
+  assert.equal(new URL(url).search, "");
   const result = await fetch(url, opts);
   if (lost && url.endsWith("/change")) {
     lost = false;
@@ -102,7 +103,27 @@ const draft = {
   body: { title: "Slip cup", stage: "Drying" },
   files: [{ id: a, video: false }],
 };
+s.beginPick(id);
+const other = new Session("bob");
+assert.equal(other.ownsPick(id), false);
+assert.equal(new Session("alice").ownsPick(id), true);
+other.beginPick(id);
+assert.equal(s.ownsPick(id), false);
+other.purge();
+for (let i = 0; i < 6; i++) s.failedRefresh(503);
+assert.equal(s.nextRefresh, Number.MAX_SAFE_INTEGER);
+s.connected();
+assert.equal(s.nextRefresh, 0);
 s.write("draft", draft);
+const write = globalThis.adapter.runSync;
+globalThis.adapter.runSync = (sql, ...args) => {
+  if (args[1] === "draft") throw Error("disk full");
+  return write(sql, ...args);
+};
+assert.throws(() => s.enqueue(draft), /disk full/);
+globalThis.adapter.runSync = write;
+assert.deepEqual(s.read("draft", null), draft);
+assert.deepEqual(s.jobs(), []);
 s = new Session("alice");
 s.enqueue(s.read("draft", null));
 assert.equal(s.jobs().length, 2);
@@ -120,7 +141,10 @@ const rows = await s.pages("/v1/records");
 assert.equal(rows.length, 2);
 const row = rows.find((r) => r.id === id);
 assert.equal(row.media[0].id, a);
-assert.ok((await s.request("/v1/media", "get", undefined, "?id=" + a)).length);
+assert.ok(
+  (await s.request("/v1/media", "get", undefined, { "X-Clayday-id": a }))
+    .length,
+);
 const test = {
   kind: "test",
   parent: id,
@@ -151,7 +175,20 @@ assert.equal(
   (await s.pages("/v1/records")).find((r) => r.id === id).body.stage,
   "Forming",
 );
+const preserved = s.jobs();
+s.enqueue(draft);
+const first = s.jobs().at(-2);
+const second = randomUUID();
+s.enqueue({ ...draft, files: [{ id: second, video: false }] });
+assert.deepEqual(
+  s.cancel(first.id).map((x) => x.id),
+  [first.id, a],
+);
+assert.equal(s.jobs().at(-1).id, second);
+assert.deepEqual(s.jobs().slice(0, 2), preserved);
+const late = s.request("/v1/me");
 s.purge();
+await assert.rejects(late);
 assert.deepEqual(new Session("alice").jobs(), []);
 await assert.rejects(s.request("/v1/me"));
 

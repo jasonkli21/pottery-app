@@ -44,7 +44,12 @@ const schemas = {
       kind: { ...kind, enum: [...kind.enum, "media"] },
       parent: str,
       body: ref("Body"),
-      rev: num,
+      rev: {
+        ...num,
+        minimum: 0,
+        description:
+          "Zero for creation or immutable media deletion. Otherwise send the current record revision.",
+      },
       delete: bool,
     },
     ["op", "id", "kind", "rev"],
@@ -54,7 +59,13 @@ const schemas = {
     records: { ...list(ref("Record")), maxItems: 100 },
   }),
   Me: obj({ id, used: num, limit: num }),
-  Device: obj({ token: str, remove: bool }),
+  Device: obj({
+    token: {
+      ...str,
+      pattern: String.raw`^(Expo|Exponent)PushToken\[[A-Za-z0-9_-]{4,160}\]$`,
+    },
+    remove: bool,
+  }),
   Weather: obj({
     temp: { type: "number" },
     humidity: num,
@@ -64,16 +75,18 @@ const schemas = {
   Error: obj({ error: str, request: str }),
   Ok: obj({ ok: bool }),
 };
+schemas.Body.description =
+  "Allowlisted fields. Each value is limited to 2048 UTF-8 bytes, with 10000 encoded bytes total. Non-profile and non-entry titles are required and limited to 200 bytes. Units are Metric or US. Boolean preferences use yes or no.";
 const binary = { type: "string", format: "binary" };
 const content = (n) =>
   n === "Media"
     ? { "image/jpeg": { schema: binary }, "video/mp4": { schema: binary } }
     : { "application/json": { schema: ref(n) } };
-const api = (operationId, response = "Ok", body, query = []) => ({
+const api = (operationId, response = "Ok", body, headers = []) => ({
   operationId,
-  parameters: query.map((name) => ({
-    in: "query",
-    name,
+  parameters: headers.map((name) => ({
+    in: "header",
+    name: "X-Clayday-" + name,
     required: ["id", "target"].includes(name),
     schema: name === "thumb" ? str : id,
   })),
@@ -99,7 +112,11 @@ const paths = {
       ...api("upload", "Ok", "Media", ["id", "target"]),
       description: "5 MB JPEG or 25 MB 30s MP4/MOV, immutable per ID",
     },
-    get: api("media", "Media", null, ["id", "thumb"]),
+    get: {
+      ...api("media", "Media", null, ["id", "thumb"]),
+      description:
+        "Private download. Set X-Clayday-thumb to 1 for a JPEG preview. Range requests count against the full object read budget.",
+    },
   },
 };
 writeFileSync(
@@ -107,7 +124,7 @@ writeFileSync(
   JSON.stringify(
     {
       openapi: "3.0.3",
-      info: { title: "Clayday", version: "1.0.0" },
+      info: { title: "Clayday", version: "1.1.0" },
       components: {
         schemas,
         securitySchemes: { firebase: { type: "http", scheme: "bearer" } },

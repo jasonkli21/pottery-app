@@ -107,6 +107,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Private download. Set X-Clayday-thumb to 1 for a JPEG preview. Range requests count against the full object read budget. */
         get: operations["media"];
         put?: never;
         /** @description 5 MB JPEG or 25 MB 30s MP4/MOV, immutable per ID */
@@ -121,6 +122,7 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Allowlisted fields. Each value is limited to 2048 UTF-8 bytes, with 10000 encoded bytes total. Non-profile and non-entry titles are required and limited to 200 bytes. Units are Metric or US. Boolean preferences use yes or no. */
         Body: {
             title?: string;
             note?: string;
@@ -187,6 +189,7 @@ export interface components {
             kind: "profile" | "piece" | "entry" | "test" | "clay" | "glaze" | "task" | "media";
             parent?: string;
             body?: components["schemas"]["Body"];
+            /** @description Zero for creation or immutable media deletion. Otherwise send the current record revision. */
             rev: number;
             delete?: boolean;
         };
@@ -287,10 +290,10 @@ export interface operations {
     };
     records: {
         parameters: {
-            query?: {
-                after?: string;
+            query?: never;
+            header?: {
+                "X-Clayday-after"?: string;
             };
-            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -318,10 +321,10 @@ export interface operations {
     };
     exportJournal: {
         parameters: {
-            query?: {
-                after?: string;
+            query?: never;
+            header?: {
+                "X-Clayday-after"?: string;
             };
-            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -444,11 +447,11 @@ export interface operations {
     };
     media: {
         parameters: {
-            query: {
-                id: string;
-                thumb?: string;
+            query?: never;
+            header: {
+                "X-Clayday-id": string;
+                "X-Clayday-thumb"?: string;
             };
-            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -477,11 +480,11 @@ export interface operations {
     };
     upload: {
         parameters: {
-            query: {
-                id: string;
-                target: string;
+            query?: never;
+            header: {
+                "X-Clayday-id": string;
+                "X-Clayday-target": string;
             };
-            header?: never;
             path?: never;
             cookie?: never;
         };

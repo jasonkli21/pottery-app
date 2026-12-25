@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")/.."
+unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS
 export DATABASE_URL=postgresql://clayday:local-only@127.0.0.1:55439/clayday?sslmode=disable
 export MODE=local OBJECT_DIR="$PWD/.local/objects" ADMISSION=on UPLOAD=on CLIPS=on WEATHER=on
 mkdir -p -m 700 "$OBJECT_DIR"
@@ -8,9 +9,11 @@ case "$1" in
 migrate)
   if [ "$(psql "$DATABASE_URL" -XAtc "select to_regclass('schema_version') is null")" = t ]; then
     psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 -f services/backend/migrations/001.sql
-  else
-    test "$(psql "$DATABASE_URL" -XAtc 'select version from schema_version')" = 1
-  fi;;
+  fi
+  if [ "$(psql "$DATABASE_URL" -XAtc 'select max(version) from schema_version')" = 1 ]; then
+    psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 -f services/backend/migrations/002.sql
+  fi
+  test "$(psql "$DATABASE_URL" -XAtc 'select max(version) from schema_version')" = 2;;
 dev)
   cd services/backend
   go build -o ../../.local/clayday .

@@ -4,11 +4,11 @@ set -euo pipefail
 : "${STAGING_PROJECT:?}" "${REGION:?}" "${IMAGE:?}" "${SECRET_VERSION:?}" "${APPROVED_STAGING:?}"
 [[ $APPROVED_STAGING == "$STAGING_PROJECT" && $STAGING_PROJECT == *-staging && $IMAGE =~ @sha256:[0-9a-f]{64}$ && $SECRET_VERSION =~ ^[1-9][0-9]*$ ]]
 project=$STAGING_PROJECT
-common="R2_ACCESS=r2-access:$SECRET_VERSION,R2_SECRET=r2-secret:$SECRET_VERSION,R2_BUCKET=r2-bucket:$SECRET_VERSION,R2_ACCOUNT=r2-account:$SECRET_VERSION"
 for role in worker api; do
-  args=(--no-allow-unauthenticated --ingress internal --max-instances 1)
+  common="R2_ACCESS=r2-$role-access:$SECRET_VERSION,R2_SECRET=r2-$role-secret:$SECRET_VERSION,R2_BUCKET=r2-bucket:$SECRET_VERSION,R2_ACCOUNT=r2-account:$SECRET_VERSION"
+  args=(--invoker-iam-check --no-allow-unauthenticated --ingress internal --max-instances 1)
   keys="$common,DATABASE_URL=db-$role:$SECRET_VERSION"
-  flags="ROLE=$role,MODE=staging,FIREBASE_PROJECT=$project,WEATHER=off,ADMISSION=off,UPLOAD=off,CLIPS=off"
+  flags="ROLE=$role,MODE=staging,GOOGLE_CLOUD_PROJECT=$project,FIREBASE_PROJECT=$project,WEATHER=off,ADMISSION=off,UPLOAD=off,CLIPS=off"
   if [[ $role == api ]]; then
     args=(--allow-unauthenticated --ingress all --max-instances 2)
   else

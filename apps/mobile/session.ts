@@ -12,6 +12,8 @@ import { fetch } from "expo/fetch";
 import type { paths } from "./contract";
 import {
   retry,
+  dependencies,
+  runnable,
   type Job,
   type Row,
   type Types,
@@ -86,7 +88,32 @@ export class Session {
     if (!/^[a-zA-Z0-9_-]+$/.test(this.scope))
       throw Error("Invalid account identifier");
   }
+  // Android exposes one pending result for the entire application.
+  beginPick(draft: string) {
+    this.guard();
+    db.withTransactionSync(() => {
+      db.runSync("DELETE FROM data WHERE k='picker'");
+      this.write("picker", draft);
+    });
+  }
+  ownsPick(draft: string) {
+    this.guard();
+    return this.read<string>("picker", "") === draft;
+  }
   working = false;
+  failures = 0;
+  nextRefresh = 0;
+  failedRefresh(code: number) {
+    this.failures++;
+    this.nextRefresh =
+      code === 429 || this.failures >= 6
+        ? Number.MAX_SAFE_INTEGER
+        : Date.now() + 2000 * 2 ** this.failures;
+  }
+  connected() {
+    this.failures = 0;
+    this.nextRefresh = 0;
+  }
   again = false;
   beginRefresh() {
     if (this.working) {
@@ -174,7 +201,15 @@ export class Session {
     path: P,
     method: M = "get" as M,
     body?: Change | Types["Device"] | File,
-    query = "",
+    headers: Partial<
+      Record<
+        | "X-Clayday-after"
+        | "X-Clayday-id"
+        | "X-Clayday-target"
+        | "X-Clayday-thumb",
+        string
+      >
+    > = {},
     video = false,
   ): Promise<
     P extends "/v1/media"
@@ -191,10 +226,11 @@ export class Session {
     this.stop.signal.addEventListener("abort", cancel);
     try {
       const media = body instanceof File;
-      const response = await fetch(base + path + query, {
+      const response = await fetch(base + path, {
         signal: controller.signal,
         method: method.toUpperCase(),
         headers: {
+          ...headers,
           Authorization: "Bearer " + token,
           "Content-Type": media
             ? video
@@ -227,7 +263,7 @@ export class Session {
         path,
         "get",
         undefined,
-        rows.length ? "?after=" + rows.at(-1)!.id : "",
+        rows.length ? { "X-Clayday-after": rows.at(-1)!.id } : {},
       );
       rows.push(...result.records);
       if (result.records.length < 100) return rows;
@@ -235,7 +271,17 @@ export class Session {
     throw new Fault(503, "Journal changed during download. Refresh.");
   }
   jobs() {
-    return this.read<Job[]>("jobs", []);
+    return dependencies(this.read<Job[]>("jobs", []));
+  }
+  cancel(id: string) {
+    const jobs = this.jobs();
+    const removed = jobs.filter((j) => j.id === id || j.dependsOn === id);
+    this.write(
+      "jobs",
+      jobs.filter((j) => !removed.includes(j)),
+    );
+    this.notify();
+    return removed;
   }
   update(id: string, job?: Job) {
     this.write(
@@ -246,12 +292,23 @@ export class Session {
   }
   enqueue(d: Draft) {
     const jobs = this.jobs(),
-      add = (change: Change) =>
-        jobs.push({ id: change.op, change, tries: 0, next: 0 });
+      op = uuid();
     const { body, id, kind, rev, parent, files } = d;
-    add({ op: uuid(), id, kind, rev, parent, body });
+    jobs.push({
+      id: op,
+      change: { op, id, kind, rev, parent, body },
+      tries: 0,
+      next: 0,
+    });
     for (const file of files)
-      jobs.push({ id: file.id, target: id, file, tries: 0, next: 0 });
+      jobs.push({
+        id: file.id,
+        target: id,
+        dependsOn: op,
+        file,
+        tries: 0,
+        next: 0,
+      });
     db.withTransactionSync(() => {
       this.write("jobs", jobs);
       this.write("draft", null);
@@ -263,15 +320,11 @@ export class Session {
     this.busy = true;
     try {
       for (const j of this.jobs()) {
+        this.guard();
+        const pending = this.jobs();
         if (
-          !this.jobs().some((x) => x.id === j.id) ||
-          j.next > Date.now() ||
-          (j.target &&
-            this.jobs().some(
-              (x) =>
-                x.change?.id === j.target ||
-                (x.target === j.target && x.change),
-            ))
+          !pending.some((x) => x.id === j.id) ||
+          !runnable(pending, j, Date.now())
         )
           continue;
         this.inFlight = j.id;
@@ -283,7 +336,7 @@ export class Session {
               "/v1/media",
               "post",
               this.file(j.id),
-              "?id=" + j.id + "&target=" + j.target,
+              { "X-Clayday-id": j.id, "X-Clayday-target": j.target },
               j.file.video,
             );
           if (j.file) this.write("uploaded", true);

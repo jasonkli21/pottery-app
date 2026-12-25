@@ -131,7 +131,7 @@ func clip(ctx context.Context, raw []byte) ([]byte, []byte) {
 		}
 	}
 	probe("in")
-	run("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-max_alloc", "67108864", "-protocol_whitelist", "file", "-f", "mov", "-threads", "2", "-i", "in", "-map", "0:v:0", "-map_metadata", "-1", "-an", "-vf", "fps=24,scale='min(960,iw)':-2:force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2", "-frames:v", "721", "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-maxrate", "3500k", "-bufsize", "4M", "-movflags", "+faststart", "out.mp4", "-map", "0:v:0", "-vf", "scale=320:320:force_original_aspect_ratio=decrease", "-frames:v", "1", "thumb.jpg")
+	run("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-max_alloc", "67108864", "-protocol_whitelist", "file", "-f", "mov", "-threads", "2", "-i", "in", "-map", "0:v:0", "-map_metadata", "-1", "-map_chapters", "-1", "-an", "-vf", "fps=24,scale='min(960,iw)':-2:force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2", "-frames:v", "721", "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-maxrate", "3500k", "-bufsize", "4M", "-movflags", "+faststart", "out.mp4", "-map", "0:v:0", "-vf", "scale=320:320:force_original_aspect_ratio=decrease", "-map_metadata", "-1", "-frames:v", "1", "thumb.jpg")
 	probe("out.mp4")
 	a, e := os.ReadFile(dir + "/out.mp4")
 	check(e)
@@ -143,8 +143,7 @@ func (q *request) upload() {
 	if env("UPLOAD") != "on" {
 		fail(503, "Uploads paused")
 	}
-	args := q.r.URL.Query()
-	id, target := args.Get("id"), args.Get("target")
+	id, target := q.r.Header.Get("X-Clayday-id"), q.r.Header.Get("X-Clayday-target")
 	require(uuid.MatchString(id) && uuid.MatchString(target))
 	video := q.r.Header.Get("Content-Type") == "video/mp4"
 	require(video || q.r.Header.Get("Content-Type") == "image/jpeg")
@@ -188,6 +187,7 @@ func (q *request) upload() {
 			return
 		}
 	} else if e == pgx.ErrNoRows {
+		q.available(id, true)
 		check(q.row("select id from record where owner=$1 and id=$2 and kind in ('entry','test','piece')", q.owner, target).Scan(new(string)))
 		q.count(q.owner+":upload", 20)
 		q.exec("select pg_advisory_xact_lock(402)")
@@ -203,7 +203,7 @@ func (q *request) upload() {
 	q.commit()
 	q.begin()
 	q.lock()
-	check(q.row("select status from asset where owner=$1 and id=$2 and object_id=$3 and status!='trash' for update", q.owner, id, key).Scan(&status))
+	check(q.row("select status from asset where owner=$1 and id=$2 and object_id=$3 and (status='ready' or (status='pending' and created>now()-interval '15 minutes')) for update", q.owner, id, key).Scan(&status))
 	if status == "ready" {
 		q.commit()
 		return
@@ -215,7 +215,7 @@ func (q *request) upload() {
 		defer func() {
 			if v := recover(); v != nil {
 				if err, ok := v.(problem); ok && err.code == 422 {
-					q.exec("update asset set status='trash',cleanup=now() where object_id=$1", key)
+					q.exec("update asset set status='trash',cleanup=now() where owner=$1 and object_id=$2", q.owner, key)
 					q.commit()
 				}
 				panic(v)
@@ -230,26 +230,46 @@ func (q *request) upload() {
 	}()
 	check(q.files.put(q, key, data))
 	check(q.files.put(q, key+".jpg", thumb))
-	q.exec("update asset set status='ready',bytes=$3,cleanup=null where owner=$1 and id=$2", q.owner, id, len(data)+len(thumb))
+	mainHash, posterHash := sha256.Sum256(data), sha256.Sum256(thumb)
+	q.exec("update asset set status='ready',bytes=$3,cleanup=null,content_hash=$4,poster_hash=$5 where owner=$1 and id=$2 and object_id=$6", q.owner, id, len(data)+len(thumb), mainHash[:], posterHash[:], key)
 	q.commit()
 }
 func (q *request) download() {
-	a := q.r.URL.Query()
-	id := a.Get("id")
+	id := q.r.Header.Get("X-Clayday-id")
 	require(uuid.MatchString(id))
 	var k string
 	var v bool
-	check(q.db.QueryRow(q, "select object_id,video from asset where owner=$1 and id=$2 and status='ready'", q.owner, id).Scan(&k, &v))
-	if a.Get("thumb") == "1" {
+	var size int
+	var mainHash, posterHash []byte
+	q.begin()
+	q.activeRead()
+	check(q.row("select object_id,video,bytes,content_hash,poster_hash from asset where owner=$1 and id=$2 and status='ready'", q.owner, id).Scan(&k, &v, &size, &mainHash, &posterHash))
+	limit := min(size, 5000000)
+	if v {
+		limit = min(size, 25000000)
+	}
+	if q.r.Header.Get("X-Clayday-thumb") == "1" {
 		k += ".jpg"
 		v = false
+		limit = min(size, 300000)
+		mainHash = posterHash
 	}
+	// Charge before calling storage, including retries, ranges and failed reads.
+	kb := (limit + 999) / 1000
+	q.charge(q.owner+":downloadKB", kb, 300000)
+	q.charge("downloadKB", kb, 5000000)
+	q.commit()
 	f, e := q.files.get(q, k)
 	check(e)
 	defer f.Close()
-	b, e := io.ReadAll(io.LimitReader(f, 25000001))
-	check(e)
-	if len(b) > 25000000 {
+	b := make([]byte, limit+1)
+	n, e := io.ReadFull(f, b)
+	if e != io.ErrUnexpectedEOF {
+		fail(503, "Storage error")
+	}
+	b = b[:n]
+	hash := sha256.Sum256(b)
+	if len(b) == 0 || len(b) > limit || (mainHash != nil && !bytes.Equal(hash[:], mainHash)) {
 		fail(503, "Storage error")
 	}
 	mime := "image/jpeg"

@@ -2,7 +2,7 @@
 
 Private pottery journal for independent makers. Today holds studio checks. Studio tracks pieces from first form through corrections, repeated firings and failures. Journal keeps reusable materials, experiments and comparisons. There are no public routes, payments or automatic readiness assessments.
 
-**Local development only until release gates pass.** Read [status and evidence](docs/phase-1-status.md), [decisions](docs/decisions.md), [security](docs/security.md) and [operations](docs/ops-runbook.md).
+**Local development only until release gates pass.** Read [independent review and release gates](docs/phase-1-review.md), [original status and evidence](docs/phase-1-status.md), [decisions](docs/decisions.md), [security](docs/security.md) and [operations](docs/ops-runbook.md).
 
 ## Run without a provider account
 
@@ -17,6 +17,8 @@ make dev
 
 Another terminal can run `make seed` to add one synthetic practice bowl to Alice. Skip seed for the empty state. The local API uses only Alice and Bob. Example health check and authenticated request are `curl -f http://127.0.0.1:8080/health` and `curl -f -H 'Authorization: Bearer alice' http://127.0.0.1:8080/v1/records`. Worker listens on 8081 and receives local ticks every 30 seconds. DB listens on 127.0.0.1 port 55439. Objects live under ignored .local/objects. Stop with Ctrl+C and `docker compose -f infra/compose.yaml stop`. The DB volume persists.
 
+Run `make migrate` on existing local v1 databases before restarting both processes. Schema 002 and the regenerated mobile client go together. API 1.1 moves media and cursor parameters into X-Clayday headers. Old clients must be rebuilt. Local builds use studio.clayday.app.local and beta builds studio.clayday.app.staging. Changing app identifiers creates separate app storage. Sync or export unsent work in the original build first.
+
 Build the development client once per platform and after native dependency changes. In apps/mobile run one of
 
 ```sh
@@ -29,7 +31,7 @@ Then run `make mobile` at the root for iOS or `make mobile HOST=10.0.2.2` for An
 | Mode | Identity, data and integrations |
 |---|---|
 | Local | Development build with EXPO_PUBLIC_LOCAL=yes. Local Postgres, private disk, deterministic weather and fake server push. Local timer alerts use the OS. |
-| Staging | Separate native build with EXPO_PUBLIC_LOCAL=no, HTTPS EXPO_PUBLIC_API, public EXPO_PUBLIC_FIREBASE_KEY, EXPO_PUBLIC_FIREBASE_PROJECT, EXPO_PUBLIC_FIREBASE_APP, EAS EXPO_PUBLIC_PROJECT_ID and verified EXPO_PUBLIC_SUPPORT email. Firebase Auth email/password, Neon, R2. Set GOOGLE_SERVICES_JSON to an Android configuration file supplied at build time. Configure push credentials in EAS. |
+| Staging | Separate native beta build with EXPO_PUBLIC_ENV=staging, EXPO_PUBLIC_LOCAL=no, HTTPS EXPO_PUBLIC_API, public EXPO_PUBLIC_FIREBASE_KEY, EXPO_PUBLIC_FIREBASE_PROJECT ending in -staging, EXPO_PUBLIC_FIREBASE_APP, EAS EXPO_PUBLIC_PROJECT_ID and verified EXPO_PUBLIC_SUPPORT email. Firebase Auth email/password, Neon, R2. Set GOOGLE_SERVICES_JSON to an Android configuration file supplied at build time. Configure push credentials in EAS. |
 | Production | Separate project, credentials, builds, data and review. No production deployment workflow is enabled. |
 
 Use a clean checkout for hosted builds so local native networking settings cannot persist. No API secrets or database URLs belong in Expo. See [operator configuration](docs/ops-runbook.md).

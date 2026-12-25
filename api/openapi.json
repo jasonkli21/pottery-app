@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Clayday",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "components": {
     "schemas": {
@@ -147,7 +147,8 @@
             "maxLength": 2048
           }
         },
-        "required": []
+        "required": [],
+        "description": "Allowlisted fields. Each value is limited to 2048 UTF-8 bytes, with 10000 encoded bytes total. Non-profile and non-entry titles are required and limited to 200 bytes. Units are Metric or US. Boolean preferences use yes or no."
       },
       "Asset": {
         "type": "object",
@@ -258,7 +259,9 @@
             "$ref": "#/components/schemas/Body"
           },
           "rev": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0,
+            "description": "Zero for creation or immutable media deletion. Otherwise send the current record revision."
           },
           "delete": {
             "type": "boolean"
@@ -317,7 +320,8 @@
         "additionalProperties": false,
         "properties": {
           "token": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^(Expo|Exponent)PushToken\\[[A-Za-z0-9_-]{4,160}\\]$"
           },
           "remove": {
             "type": "boolean"
@@ -454,8 +458,8 @@
         "operationId": "records",
         "parameters": [
           {
-            "in": "query",
-            "name": "after",
+            "in": "header",
+            "name": "X-Clayday-after",
             "required": false,
             "schema": {
               "type": "string",
@@ -492,8 +496,8 @@
         "operationId": "exportJournal",
         "parameters": [
           {
-            "in": "query",
-            "name": "after",
+            "in": "header",
+            "name": "X-Clayday-after",
             "required": false,
             "schema": {
               "type": "string",
@@ -634,8 +638,8 @@
         "operationId": "upload",
         "parameters": [
           {
-            "in": "query",
-            "name": "id",
+            "in": "header",
+            "name": "X-Clayday-id",
             "required": true,
             "schema": {
               "type": "string",
@@ -643,8 +647,8 @@
             }
           },
           {
-            "in": "query",
-            "name": "target",
+            "in": "header",
+            "name": "X-Clayday-target",
             "required": true,
             "schema": {
               "type": "string",
@@ -697,8 +701,8 @@
         "operationId": "media",
         "parameters": [
           {
-            "in": "query",
-            "name": "id",
+            "in": "header",
+            "name": "X-Clayday-id",
             "required": true,
             "schema": {
               "type": "string",
@@ -706,8 +710,8 @@
             }
           },
           {
-            "in": "query",
-            "name": "thumb",
+            "in": "header",
+            "name": "X-Clayday-thumb",
             "required": false,
             "schema": {
               "type": "string"
@@ -742,7 +746,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Private download. Set X-Clayday-thumb to 1 for a JPEG preview. Range requests count against the full object read budget."
       }
     }
   }

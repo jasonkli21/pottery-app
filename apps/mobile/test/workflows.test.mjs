@@ -8,6 +8,10 @@ import {
   retry,
   suggested,
   search,
+  timerForPiece,
+  snooze,
+  dependencies,
+  runnable,
 } from "../model.ts";
 process.env.TZ = "America/New_York";
 test("DST gap, fold and invalid civil dates", () => {
@@ -52,4 +56,26 @@ test("human stage suggestions respect elapsed time, cover and dismissal", () => 
     ),
     true,
   );
+});
+
+test("a reset timer follows the selected piece and paused work retains its link", () => {
+  const a = { ...blank, parent: "a" };
+  assert.equal(timerForPiece(a, "b").parent, "b");
+  assert.equal(timerForPiece({ ...a, elapsed: 500 }, "b").parent, "a");
+  assert.equal(timerForPiece({ ...a, start: 500 }, "b").parent, "a");
+});
+test("snooze never moves a future reminder earlier", () => {
+  assert.equal(Date.parse(snooze(4000000, 100)), 7600000);
+  assert.equal(Date.parse(snooze(0, 100)), 3600100);
+});
+test("files wait only for their own edit, including legacy queue order", () => {
+  const jobs = dependencies([
+    { id: "a", change: { id: "pot" } },
+    { id: "photo", target: "pot", next: 0 },
+    { id: "b", change: { id: "pot" } },
+    { id: "clip", target: "pot", next: 0 },
+  ]);
+  assert.equal(runnable(jobs, jobs[1], 0), false);
+  assert.equal(runnable(jobs.slice(1), jobs[1], 0), true);
+  assert.equal(runnable(jobs.slice(1), jobs[3], 0), false);
 });

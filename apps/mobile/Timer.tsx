@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Alert, AppState, Platform } from "react-native";
 import { AndroidImportance } from "expo-notifications";
 import * as N from "expo-notifications";
-import { blank, elapsed, type Timer, type Row } from "./model";
+import { blank, elapsed, timerForPiece, type Timer, type Row } from "./model";
 import { Session } from "./session";
 import { B, Card, Field, H, P, RowBox } from "./ui";
 export async function permission() {
@@ -16,14 +16,16 @@ export async function permission() {
 export function Clock({
   s,
   piece,
+  rows,
   record,
 }: {
   s: Session;
   piece?: Row;
+  rows: Row[];
   record: (id: string, note: string) => void;
 }) {
   const [timer, setTimer] = useState(() =>
-      s.read<Timer>("timer", { ...blank, parent: piece?.id || "" }),
+      timerForPiece(s.read<Timer>("timer", blank), piece?.id || ""),
     ),
     [now, setNow] = useState(Date.now),
     [minutes, setMinutes] = useState(String(timer.duration / 60000 || "")),
@@ -47,6 +49,7 @@ export function Clock({
       clearInterval(interval);
     };
   }, [timer.start]);
+  const linked = rows.find((r) => r.kind === "piece" && r.id === timer.parent);
   const spent = elapsed(timer, now),
     remaining = timer.duration ? timer.duration - spent : spent,
     finished = !!timer.duration && !remaining;
@@ -86,6 +89,7 @@ export function Clock({
             };
       if (action === "Reset") setMinutes("");
       persist(next);
+      s.guard();
       await N.cancelScheduledNotificationAsync("timer");
       if (next.start && duration && (await permission())) {
         s.guard();
@@ -119,6 +123,12 @@ export function Clock({
       <P>
         {timer.label} · {timer.duration ? "Countdown" : "Stopwatch"}
       </P>
+      {!!timer.parent && (
+        <P>{linked?.body.title || "Linked piece unavailable"}</P>
+      )}
+      {!!(timer.start || spent) && !!piece && piece.id !== timer.parent && (
+        <P>Another timer is active. Reset to start timing this piece.</P>
+      )}
       {!timer.start && !spent && (
         <>
           <Field
@@ -145,7 +155,7 @@ export function Clock({
         )}
         <B title="Reset" disabled={busy} on={() => apply("Reset")} />
       </RowBox>
-      {timer.parent && spent > 0 && (!timer.start || finished) ? (
+      {linked && spent > 0 && (!timer.start || finished) ? (
         <B
           title="Add elapsed time to piece"
           on={() =>

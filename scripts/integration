@@ -10,11 +10,17 @@ trap 'pg_ctl -D "$dir/db" stop; rm -rf "$dir"' EXIT
 export PGHOST="$dir" PGUSER=postgres
 createdb clayday_test
 psql -X -v ON_ERROR_STOP=1 -d clayday_test -f migrations/001.sql >/dev/null
+psql -X -v ON_ERROR_STOP=1 -d clayday_test -c "insert into account(subject) values('fixture-upgrade')" -f migrations/002.sql >/dev/null
+test "$(psql -XAt clayday_test -c "delete from account where subject='fixture-upgrade' returning subject" -q)" = fixture-upgrade
 psql -X -v ON_ERROR_STOP=1 -d clayday_test -c 'create role clayday_api login; create role clayday_worker login' -f ../../infra/grants.sql >/dev/null
-CLAY_SOCKET="$dir" go test -race -count=1 ./...
+marker=$(openssl rand -hex 16)
+psql -X -v ON_ERROR_STOP=1 -d clayday_test -c "comment on database clayday_test is '$marker'" >/dev/null
+CLAY_DISPOSABLE="$marker" CLAY_SOCKET="$dir" go test -race -count=1 ./...
 pg_dump -Fc clayday_test > "$dir/test.dump"
 createdb restored
 pg_restore -e -d restored "$dir/test.dump"
 test "$(psql -XAt restored -c "select count(*) from record where kind='piece'")" = 2
 test "$(psql -XAt restored -c "select count(*) from record r left join record p on (r.owner,r.parent)=(p.owner,p.id) where r.parent is not null and p.id is null")" = 0
+test "$(psql -XAt restored -c "select max(version) from schema_version")" = 2
+test "$(psql -XAt restored -c "select count(*) from asset where status='ready' and content_hash is not null and poster_hash is not null")" = 1
 echo "Disposable restore verified"

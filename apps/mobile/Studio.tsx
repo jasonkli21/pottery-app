@@ -38,6 +38,8 @@ import {
   type Job,
   type Body,
   search,
+  runnable,
+  snooze,
   suggested,
 } from "./model";
 import { Editor, fresh, names } from "./Editor";
@@ -71,7 +73,9 @@ export default function Studio({ s, exit, support }: Props) {
     [time, setTime] = useState(Date.now),
     [selected, setSelected] = useState(""),
     [password, setPassword] = useState(""),
-    [weather, setWeather] = useState<Types["Weather"]>(),
+    [weather, setWeather] = useState<
+      Types["Weather"] & { profileRev: number }
+    >(),
     [pair, setPair] = useState<string[]>([]),
     [query, setQuery] = useState(""),
     [sort, setSort] = useState("Recent"),
@@ -110,6 +114,7 @@ export default function Studio({ s, exit, support }: Props) {
         s.write("rows", list);
         s.write("fresh", Date.now());
         setRows(list);
+        s.connected();
         setStatus("");
       } catch (e) {
         if (e instanceof Fault && [401, 403].includes(e.code)) {
@@ -122,7 +127,14 @@ export default function Studio({ s, exit, support }: Props) {
           setRows([]);
           setMe(null);
         }
-        setStatus(reason(e));
+        if (s.stop.signal.aborted) return;
+        s.failedRefresh(e instanceof Fault ? e.code : 0);
+        setStatus(
+          reason(e) +
+            (s.nextRefresh === Number.MAX_SAFE_INTEGER
+              ? " Automatic sync paused. Tap Retry to reconnect."
+              : ""),
+        );
       } finally {
         if (s.endRefresh()) void sync();
       }
@@ -137,16 +149,12 @@ export default function Studio({ s, exit, support }: Props) {
     const first = setTimeout(() => void refresh(), 0);
     const timer = setInterval(() => {
       setTime(Date.now());
+      const pending = s.jobs();
       if (
         !s.working &&
         !s.paused &&
-        s
-          .jobs()
-          .some(
-            (j) =>
-              j.next <= Date.now() &&
-              (!j.target || !s.jobs().some((k) => k.change?.id === j.target)),
-          )
+        Date.now() >= s.nextRefresh &&
+        pending.some((j) => runnable(pending, j, Date.now()))
       )
         void refresh();
     }, 5000);
@@ -164,6 +172,7 @@ export default function Studio({ s, exit, support }: Props) {
       clearTimeout(first);
       clearInterval(timer);
       s.subscribe(() => {});
+      s.stop.abort();
     };
   }, [s, refresh]);
   const profile = rows.find((r) => r.kind === "profile"),
@@ -186,8 +195,17 @@ export default function Studio({ s, exit, support }: Props) {
     (r) => r.kind === "piece" && r.body.archive !== "yes",
   );
   const update = (d: Draft | null) => {
-    s.write("draft", d);
+    try {
+      s.write("draft", d);
+    } catch {
+      Alert.alert(
+        "Draft change could not be saved",
+        "Free some device storage and try again.",
+      );
+      return false;
+    }
     setDraft(d);
+    return true;
   };
   function edit(d: Draft) {
     if (draft && draft.id !== d.id) {
@@ -248,15 +266,23 @@ export default function Studio({ s, exit, support }: Props) {
   function save(d: Draft) {
     if (d.kind === "profile") setWeather(undefined);
     if (!s.read("draft", null)) return;
-    s.enqueue(d);
+    try {
+      s.enqueue(d);
+    } catch {
+      Alert.alert(
+        "Could not queue this draft",
+        "Free some device storage and try saving again.",
+      );
+      return;
+    }
     setDraft(null);
     setScreen("Sync");
     void refresh();
   }
   function discard() {
+    if (!update(null)) return;
     for (const a of draft?.files || [])
       if (s.file(a.id).exists) s.file(a.id).delete();
-    update(null);
     setScreen("Today");
   }
   function cancel(j: Job) {
@@ -264,10 +290,8 @@ export default function Studio({ s, exit, support }: Props) {
       Alert.alert("Wait for the current sync to finish");
       return;
     }
-    for (const item of s
-      .jobs()
-      .filter((x) => x.id === j.id || (j.change && x.target === j.change.id))) {
-      s.update(item.id);
+    const items = s.cancel(j.id);
+    for (const item of items) {
       if (item.file && s.file(item.id).exists) s.file(item.id).delete();
     }
   }
@@ -277,18 +301,21 @@ export default function Studio({ s, exit, support }: Props) {
       return;
     }
     const c = j.change,
-      r = find(c.id),
+      r = c.kind === "profile" ? profile : find(c.id),
       files = jobs.flatMap((x) =>
-        x.target === c.id && x.file ? [x.file] : [],
+        x.dependsOn === j.id && x.file ? [x.file] : [],
       );
     const d = {
       ...fresh(j.change.kind, c.parent, r),
+      parent: c.parent || "",
       body: c.body || {},
       files,
     };
     s.recover(
       d,
-      jobs.filter((x) => x.id === j.id || x.target === c.id).map((x) => x.id),
+      jobs
+        .filter((x) => x.id === j.id || x.dependsOn === j.id)
+        .map((x) => x.id),
     );
     setDraft(d);
     setScreen("Capture");
@@ -392,7 +419,7 @@ export default function Studio({ s, exit, support }: Props) {
             on={() =>
               run(() =>
                 modify(r, {
-                  due: new Date(Date.now() + 3600000).toISOString(),
+                  due: snooze(due, Date.now()),
                 }),
               )
             }
@@ -741,7 +768,15 @@ export default function Studio({ s, exit, support }: Props) {
         : pieces
             .filter(
               (r) =>
-                suggested(r, time) && !tasks.some((t) => t.parent === r.id),
+                suggested(r, time) &&
+                !rows.some(
+                  (t) =>
+                    t.kind === "task" &&
+                    t.parent === r.id &&
+                    (t.body.status === "open" ||
+                      (t.body.source === "suggestion" &&
+                        Date.parse(t.created) >= Date.parse(r.since))),
+                ),
             )
             .slice(0, 2);
     return (
@@ -828,11 +863,19 @@ export default function Studio({ s, exit, support }: Props) {
                   on={() =>
                     run(async () => {
                       setWeather(undefined);
-                      setWeather(await s.request("/v1/weather"));
+                      const reading = await s.request("/v1/weather");
+                      const active = s
+                        .read<Row[]>("rows", [])
+                        .find((r) => r.kind === "profile");
+                      if (
+                        active?.rev === profile?.rev &&
+                        AppState.currentState === "active"
+                      )
+                        setWeather({ ...reading, profileRev: profile!.rev });
                     })
                   }
                 />
-                {weather && (
+                {weather && weather.profileRev === profile?.rev && (
                   <View
                     style={{ padding: 12, backgroundColor: "white", gap: 8 }}
                   >
@@ -956,9 +999,14 @@ export default function Studio({ s, exit, support }: Props) {
   async function exportData() {
     const records = await s.pages("/v1/export");
     const f = new File(cache(s), "clayday.json");
-    await f.write(JSON.stringify({ schema: 1, records }, null, 2));
-    s.guard();
-    await Sharing.shareAsync(f.uri, { mimeType: "application/json" });
+    try {
+      s.guard();
+      await f.write(JSON.stringify({ schema: 1, records }, null, 2));
+      s.guard();
+      await Sharing.shareAsync(f.uri, { mimeType: "application/json" });
+    } finally {
+      if (f.exists) f.delete();
+    }
   }
   function settings() {
     return (
@@ -980,6 +1028,12 @@ export default function Studio({ s, exit, support }: Props) {
                 Generic alerts only. Turning off reminders removes all
                 registered devices.
               </P>
+              {prefs.push === "yes" && !s.read("token", "") && (
+                <B
+                  title="Disable push on all devices"
+                  on={() => run(() => modify(profile, { push: "no" }))}
+                />
+              )}
               <B
                 title={
                   prefs.push === "yes" && s.read("token", "")
@@ -1056,6 +1110,7 @@ export default function Studio({ s, exit, support }: Props) {
       {tabs.map((tab, i) => (
         <Pressable
           key={tab}
+          accessibilityLabel={tab}
           accessibilityRole="tab"
           accessibilityState={{ selected: tab === screen }}
           onPress={() => go(tab)}
@@ -1086,10 +1141,10 @@ export default function Studio({ s, exit, support }: Props) {
     <Page screen={screen + selected} footer={footer}>
       <RowBox>
         <Label>CLAYDAY / {demo ? "LOCAL" : "PRIVATE"}</Label>
-        {(jobs.length > 0 || inflight) && (
+        {me && (jobs.length > 0 || inflight) && (
           <B title={jobs.length + " pending"} on={() => setScreen("Sync")} />
         )}
-        {draft && screen !== "Capture" && (
+        {me && draft && screen !== "Capture" && (
           <B title="Draft" on={() => setScreen("Capture")} />
         )}
       </RowBox>
@@ -1142,6 +1197,7 @@ export default function Studio({ s, exit, support }: Props) {
         <Clock
           s={s}
           piece={current}
+          rows={rows}
           record={(id, note) => {
             const d = fresh("entry", id);
             edit({ ...d, body: { ...d.body, note } });
@@ -1157,14 +1213,23 @@ export default function Studio({ s, exit, support }: Props) {
                     ? "Add to existing piece"
                     : "Create new piece"
                 }
-                on={() => {
-                  const d = fresh(draft.kind === "piece" ? "entry" : "piece");
-                  update({
-                    ...d,
-                    body: { ...d.body, note: draft.body.note },
-                    files: draft.files,
-                  });
-                }}
+                on={() =>
+                  ask(
+                    "Switch capture type?",
+                    "Only notes and attachments carry over. Other fields will be discarded.",
+                    () => {
+                      const d = fresh(
+                        draft.kind === "piece" ? "entry" : "piece",
+                      );
+                      update({
+                        ...d,
+                        body: { ...d.body, note: draft.body.note },
+                        files: draft.files,
+                      });
+                    },
+                    "Switch",
+                  )
+                }
               />
             </RowBox>
           )}

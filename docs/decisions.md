@@ -24,7 +24,7 @@ The picker converts supported stills, including device-decodable HEIC, to JPEG. 
 
 ## 4. Time and delivery
 
-Enter local civil time in the device zone. The app rejects skipped times and selects the earlier occurrence of a fold. It sends an absolute instant and IANA zone. Travel changes the displayed local time. The instant stays fixed. Profile timezone records the studio preference, independent of the device editor. Past reminders become overdue. Push starts only for open tasks within the prior day. Snooze means an hour from now.
+Enter local civil time in the device zone. The app rejects skipped times and selects the earlier occurrence of a fold. It sends an absolute instant and IANA zone. Travel changes the displayed local time. The instant stays fixed. Profile timezone records the studio preference, independent of the device editor. Past reminders become overdue. Push starts only for open tasks within the prior day. Snooze adds one hour to the later of now and the current due time. A suggestion already scheduled for the current stage stays suppressed after completion or cancellation.
 
 The private worker persists attempt state per task revision and device. A short FOR UPDATE SKIP LOCKED claim spans the bounded external call. Transaction end or disconnect releases the claim. Concurrent edits serialize with sending. A committed edit removes prior generations. An already dispatched message cannot be recalled. Ambiguous response or crash after send can duplicate a generic notification. Receipt success means provider acceptance, never proof of viewing. Retry delays increase with jitter. Today remains authoritative even on total delivery failure.
 
@@ -37,3 +37,10 @@ No analytics SDK or optional product events for the first cohort. Use aggregate 
 Export uses the same owner-bound pages and a versioned JSON document, with individual full-resolution downloads through the authenticated app. Account deletion marks the account unavailable and removes device bindings immediately. Cleanup removes both object variants, identity and database records. A failed step remains retryable. See the runbook for retention.
 
 Any future publication would require an explicit selection and a separate reviewed sanitized copy. There is no public visibility toggle on private records.
+
+
+## 6. Review changes
+
+API 1.1 uses X-Clayday-id, X-Clayday-target, X-Clayday-thumb and X-Clayday-after headers to keep identifiers out of normal access URLs. Disable header capture as well. Rebuild clients together. Migration 002 keeps owner-scoped retired record and attachment UUIDs until account deletion, preventing stale retries from silently targeting replacements. New accepted objects include separate SHA-256 digests checked before serving either variant. Older objects require an operator inventory. Downloads charge a conservative byte budget even on failed or partial reads. No presigned URL is issued.
+
+Each new queued file depends on one operation UUID. Legacy queues infer the closest preceding change for that target. Files already acknowledged by the server can be retried safely with the same ID and bytes. A failed connection before job execution also backs off, with manual refresh or foreground resume available. Android pending picker results require a persisted account and draft binding. Local and staging native identifiers are distinct. No automatic migration of device-only data between installations.

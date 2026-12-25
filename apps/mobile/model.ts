@@ -16,6 +16,7 @@ export type Job = {
   id: string;
   change?: Change;
   target?: string;
+  dependsOn?: string;
   file?: Asset;
   tries: number;
   next: number;
@@ -103,4 +104,30 @@ export function local(d: Date) {
         .toISOString()
         .slice(0, 16)
         .replace("T", " ");
+}
+
+// Older queues stored only a target. Associate legacy files with the
+// closest preceding change, never every edit of the same piece.
+export function dependencies(jobs: Job[]) {
+  const changes = new Map<string, string>();
+  return jobs.map((j) => {
+    if (j.change) changes.set(j.change.id, j.id);
+    if (!j.target || j.dependsOn) return j;
+    const op = changes.get(j.target);
+    return op ? { ...j, dependsOn: op } : j;
+  });
+}
+export function runnable(jobs: Job[], j: Job, now: number) {
+  return (
+    j.next <= now &&
+    (!j.dependsOn || !jobs.some((other) => other.id === j.dependsOn))
+  );
+}
+
+export function timerForPiece(t: Timer, parent: string) {
+  // One active timer per journal. A reset timer can follow a new selection.
+  return t.start || t.elapsed ? t : { ...t, parent };
+}
+export function snooze(due: number, now: number) {
+  return new Date(Math.max(due, now) + 3600000).toISOString();
 }

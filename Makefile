@@ -14,10 +14,14 @@ generate:
 test:
 	scripts/integration
 	cd apps/mobile && pnpm test
-verify: generate test
+# Check against the working copy, including intentional uncommitted contract edits.
+.PHONY: check-generated
+check-generated:
+	@before="$$(shasum -a 256 api/openapi.json apps/mobile/contract.ts)" && \
+	  $(MAKE) generate && printf '%s\n' "$$before" | shasum -a 256 -c -
+verify: check-generated test
 	cd services/backend && go vet ./... && test -z "$$(gofmt -l *.go)"
 	cd apps/mobile && pnpm check
-	git diff --exit-code -- api/openapi.json apps/mobile/contract.ts
 	bash -n scripts/local && bash -n scripts/integration && bash -n infra/stage && bash -n scripts/smoke
 scan:
 	cd services/backend && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

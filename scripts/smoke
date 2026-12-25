@@ -11,7 +11,7 @@ pg_ctl -D "$dir/db" -l "$dir/log" -o "-k $dir -h 127.0.0.1 -p 55438" start
 trap '[[ -z ${api:-} ]] || kill "$api" || true; [[ -z ${worker:-} ]] || kill "$worker" || true; pg_ctl -D "$dir/db" stop; rm -rf "$dir"' EXIT
 export PGHOST="$dir" PGPORT=55438 PGUSER=postgres
 createdb clayday
-psql -Xv ON_ERROR_STOP=1 -d clayday -f migrations/001.sql >/dev/null
+psql -Xv ON_ERROR_STOP=1 -d clayday -f migrations/001.sql -f migrations/002.sql >/dev/null
 go build -o "$dir/app" .
 export MODE=local OBJECT_DIR="$dir" ADMISSION=on UPLOAD=on WEATHER=on CLIPS=on
 export DATABASE_URL="postgresql://postgres:$(cat "$dir/pass")@127.0.0.1:55438/clayday?sslmode=disable"

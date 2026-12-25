@@ -1,1 +1,9 @@
-{"build":{"development":{"developmentClient":true,"distribution":"internal"},"beta":{"distribution":"internal","env":{"EXPO_PUBLIC_LOCAL":"no"}}}}
+{
+  "build": {
+    "development": { "developmentClient": true, "distribution": "internal" },
+    "beta": {
+      "distribution": "internal",
+      "env": { "EXPO_PUBLIC_LOCAL": "no", "EXPO_PUBLIC_ENV": "staging" }
+    }
+  }
+}

@@ -21,7 +21,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg postgresql
           pg_config --bindir >> "$GITHUB_PATH"
-      - run: make bootstrap verify
+      - run: make bootstrap verify smoke
+      - run: git diff --exit-code -- api/openapi.json apps/mobile/contract.ts
       - run: cd apps/mobile && EXPO_PUBLIC_API=https://staging.invalid pnpm exec expo export --platform all
       - run: |
           go install github.com/zricethezav/gitleaks/v8@v8.30.0

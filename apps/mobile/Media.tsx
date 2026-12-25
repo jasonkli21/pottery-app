@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Image, Alert, View } from "react-native";
+import { Image, Alert, View, Platform } from "react-native";
 import { File, Paths, Directory } from "expo-file-system";
 import { useVideoPlayer, VideoView } from "expo-video";
 import * as Sharing from "expo-sharing";
@@ -44,14 +44,19 @@ export function Media({
         a.id + (full ? (a.video ? ".mp4" : ".jpg") : "-thumb.jpg"),
       );
       if (!f.exists) {
-        const bytes = await s.request(
-          "/v1/media",
-          "get",
-          undefined,
-          "?id=" + a.id + (full ? "" : "&thumb=1"),
-        );
+        const bytes = await s.request("/v1/media", "get", undefined, {
+          "X-Clayday-id": a.id,
+          ...(full ? {} : { "X-Clayday-thumb": "1" }),
+        });
         s.guard();
-        await f.write(bytes);
+        const partial = new File(cache(s), uuid() + ".part");
+        try {
+          await partial.write(bytes);
+          s.guard();
+          if (!f.exists) partial.moveSync(f);
+        } finally {
+          if (partial.exists && partial.uri !== f.uri) partial.delete();
+        }
       }
       return f.uri;
     }
@@ -129,7 +134,7 @@ export function Media({
 export async function attach(
   s: Session,
   d: Draft,
-  update: (d: Draft) => void,
+  update: (d: Draft) => boolean,
   source: "Photo" | "Clip" | "Library" | "Recover",
 ) {
   const options: Picker.ImagePickerOptions = {
@@ -150,6 +155,17 @@ export async function attach(
         "Camera access denied. Choose Library or save without a photo.",
       );
   }
+  s.guard();
+  if (Platform.OS === "android") {
+    if (source === "Recover") {
+      if (!s.ownsPick(d.id))
+        throw new Fault(409, "No interrupted capture for this draft.");
+    } else {
+      // Drain any older native result before binding a new launch.
+      await Picker.getPendingResultAsync();
+      s.beginPick(d.id);
+    }
+  }
   const result =
     source === "Recover"
       ? await Picker.getPendingResultAsync()
@@ -160,6 +176,11 @@ export async function attach(
             selectionLimit: Math.max(1, 12 - d.files.length),
           })
         : await Picker.launchCameraAsync(options);
+  s.guard();
+  if (Platform.OS === "android") {
+    if (!s.ownsPick(d.id)) throw new Fault(409, "Capture no longer active.");
+    s.write("picker", "");
+  }
   if (!result || "code" in result || result.canceled) return;
   for (const a of result.assets) {
     if (d.files.length >= 12)
@@ -193,15 +214,26 @@ export async function attach(
       );
     const file = { id: uuid(), video };
     s.guard();
-    await f.copy(s.file(file.id));
-    s.guard();
+    const destination = s.file(file.id);
+    try {
+      await f.copy(destination);
+      s.guard();
+      if (!destination.size || destination.size !== f.size)
+        throw new Fault(503, "Incomplete copy. Check device storage.");
+    } catch (e) {
+      if (destination.exists) destination.delete();
+      throw e;
+    }
     const latest = s.read<Draft | null>("draft", null);
     if (!latest || latest.id !== d.id) {
       s.file(file.id).delete();
       throw new Fault(409, "Draft was closed.");
     }
     d = { ...latest, files: [...latest.files, file] };
-    update(d);
+    if (!update(d)) {
+      destination.delete();
+      return;
+    }
   }
 }
 export function BeforeAfter({ files, s }: { files: Asset[]; s: Session }) {
