@@ -1,0 +1,17 @@
+name: clayday
+services:
+  db:
+    image: postgres:16-alpine
+    ports: ["127.0.0.1:55439:5432"]
+    environment:
+      POSTGRES_USER: clayday
+      POSTGRES_DB: clayday
+      POSTGRES_PASSWORD: local-only
+    volumes: ["claydata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clayday"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+volumes:
+  claydata:

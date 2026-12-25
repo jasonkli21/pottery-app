@@ -1,0 +1,749 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Clayday",
+    "version": "1.0.0"
+  },
+  "components": {
+    "schemas": {
+      "Body": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "stage": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "type": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "technique": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "clay": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "glaze": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "application": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "cone": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "atmosphere": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "dimensions": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "weight": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "outcome": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "failures": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "collection": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "tags": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "archive": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "event": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "due": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "zone": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "units": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "city": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "lat": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "lon": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "humidity": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "covered": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "push": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "suggest": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "dismiss": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "result": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "cover": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "lesson": {
+            "type": "string",
+            "maxLength": 2048
+          }
+        },
+        "required": []
+      },
+      "Asset": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "video": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "video"
+        ]
+      },
+      "Record": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "profile",
+              "piece",
+              "entry",
+              "test",
+              "clay",
+              "glaze",
+              "task"
+            ]
+          },
+          "parent": {
+            "type": "string"
+          },
+          "body": {
+            "$ref": "#/components/schemas/Body"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Asset"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "parent",
+          "body",
+          "rev",
+          "created",
+          "updated",
+          "since",
+          "media"
+        ]
+      },
+      "Change": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "profile",
+              "piece",
+              "entry",
+              "test",
+              "clay",
+              "glaze",
+              "task",
+              "media"
+            ]
+          },
+          "parent": {
+            "type": "string"
+          },
+          "body": {
+            "$ref": "#/components/schemas/Body"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "delete": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "op",
+          "id",
+          "kind",
+          "rev"
+        ]
+      },
+      "Page": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "type": "integer"
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "schema",
+          "records"
+        ]
+      },
+      "Me": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "used": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "used",
+          "limit"
+        ]
+      },
+      "Device": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "remove": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "token",
+          "remove"
+        ]
+      },
+      "Weather": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "temp": {
+            "type": "number"
+          },
+          "humidity": {
+            "type": "integer"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "demo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "temp",
+          "humidity",
+          "time",
+          "demo"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "request"
+        ]
+      },
+      "Ok": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      }
+    },
+    "securitySchemes": {
+      "firebase": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "security": [
+    {
+      "firebase": []
+    }
+  ],
+  "paths": {
+    "/v1/me": {
+      "get": {
+        "operationId": "me",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAccount",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/records": {
+      "get": {
+        "operationId": "records",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/export": {
+      "get": {
+        "operationId": "exportJournal",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/change": {
+      "post": {
+        "operationId": "change",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Change"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/device": {
+      "post": {
+        "operationId": "register",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Device"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/weather": {
+      "get": {
+        "operationId": "weather",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Weather"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/media": {
+      "post": {
+        "operationId": "upload",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "video/mp4": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "5 MB JPEG or 25 MB 30s MP4/MOV, immutable per ID"
+      },
+      "get": {
+        "operationId": "media",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "thumb",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

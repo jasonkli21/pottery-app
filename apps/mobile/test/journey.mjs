@@ -1,0 +1,238 @@
+// Runtime substitutions only at the native boundaries. Use Node's real SQLite and HTTP.
+import React from "react";
+import { act, create } from "react-test-renderer";
+import ts from "typescript";
+import { DatabaseSync } from "node:sqlite";
+import { registerHooks } from "node:module";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+const [url, dir] = process.argv.slice(2);
+assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
+process.env.EXPO_PUBLIC_LOCAL = "yes";
+process.env.EXPO_PUBLIC_API = url;
+globalThis.__DEV__ = true;
+const db = new DatabaseSync(dir + "/journey.sqlite");
+let lost = true;
+globalThis.adapter = {
+  execSync: (sql) => db.exec(sql),
+  getFirstSync: (sql, ...params) => db.prepare(sql).get(...params),
+  runSync: (sql, ...params) => db.prepare(sql).run(...params),
+  withTransactionSync: (f) => {
+    db.exec("BEGIN");
+    try {
+      f();
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  },
+};
+globalThis.send = async (url, opts) => {
+  const result = await fetch(url, opts);
+  if (lost && url.endsWith("/change")) {
+    lost = false;
+    assert.equal(result.status, 200);
+    throw Error("response lost");
+  }
+  return result;
+};
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const mocks = {
+  "react-native": `export const Alert={alert:(t,m,opts)=>{if(opts)opts[1].onPress();else throw Error(t+m)}},Text='Text',Pressable='Pressable',TextInput='Input',View='View',Platform={OS:'ios'},ScrollView='ScrollView',KeyboardAvoidingView='Keyboard',StyleSheet={create:x=>x},AppState={addEventListener:()=>({remove(){}})},BackHandler=AppState`,
+  "react-native-safe-area-context": 'export const SafeAreaView="SafeAreaView"',
+  "expo-notifications":
+    "export const addNotificationResponseReceivedListener=()=>({remove(){}})",
+  "expo-sharing": "export const shareAsync=async()=>{}",
+  "./Media":
+    'export const Media="Media",BeforeAfter="BeforeAfter",cache=()=>{},attach=async()=>{}',
+  "./Timer": 'export const Clock="Timer",permission=async()=>false',
+  "firebase/app": "export const initializeApp=null",
+  "firebase/auth":
+    "export const initializeAuth=null,getReactNativePersistence=null,EmailAuthProvider=null,reauthenticateWithCredential=null,signOut=null",
+  "expo-crypto": 'export {randomUUID} from "node:crypto"',
+  "expo-secure-store": "export const noop=null",
+  "expo-sqlite": "export const openDatabaseSync=()=>globalThis.adapter",
+  "expo-file-system":
+    "export const Paths={};export class Directory{exists=true;delete(){}};export class File extends Blob{constructor(d,id){super([globalThis.content]);this.id=id}exists=true;delete(){this.exists=false}}",
+  "expo/fetch": "export const fetch=globalThis.send",
+};
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier in mocks)
+      return {
+        url: "data:text/javascript," + encodeURIComponent(mocks[specifier]),
+        shortCircuit: true,
+      };
+    if (["./Editor", "./ui"].includes(specifier))
+      return next(specifier + ".tsx", context);
+    return next(
+      ["./model", "./session"].includes(specifier)
+        ? specifier + ".ts"
+        : specifier,
+      context,
+    );
+  },
+  load(url, ctx, next) {
+    if (!url.endsWith(".tsx")) return next(url, ctx);
+    return {
+      shortCircuit: true,
+      format: "module",
+      source: ts.transpileModule(readFileSync(new URL(url), "utf8"), {
+        compilerOptions: {
+          jsx: ts.JsxEmit.ReactJSX,
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ESNext,
+        },
+      }).outputText,
+    };
+  },
+});
+const { Session } = await import("../session.ts");
+let s = new Session("alice");
+await s.request("/v1/me");
+const id = randomUUID(),
+  a = randomUUID();
+const draft = {
+  kind: "piece",
+  id,
+  parent: "",
+  rev: 0,
+  body: { title: "Slip cup", stage: "Drying" },
+  files: [{ id: a, video: false }],
+};
+s.write("draft", draft);
+s = new Session("alice");
+s.enqueue(s.read("draft", null));
+assert.equal(s.jobs().length, 2);
+assert.equal(new Session("bob").jobs().length, 0);
+await s.drain();
+assert.equal(s.jobs()[0].tries, 1);
+assert.equal(s.jobs().length, 2);
+s = new Session("alice");
+const job = s.jobs()[0];
+s.update(job.id, { ...job, next: 0 });
+globalThis.content = readFileSync(dir + "/photo.jpg");
+await s.drain();
+assert.deepEqual(s.jobs(), []);
+const rows = await s.pages("/v1/records");
+assert.equal(rows.length, 2);
+const row = rows.find((r) => r.id === id);
+assert.equal(row.media[0].id, a);
+assert.ok((await s.request("/v1/media", "get", undefined, "?id=" + a)).length);
+const test = {
+  kind: "test",
+  parent: id,
+  id: randomUUID(),
+  rev: 0,
+  files: [{ id: randomUUID(), video: false }],
+  body: { title: "Test tile", glaze: "Ash", outcome: "Failure" },
+};
+s.enqueue(test);
+globalThis.content = "broken";
+await s.drain();
+assert.equal(s.jobs()[0].next, Number.MAX_SAFE_INTEGER);
+assert.equal(
+  (await s.pages("/v1/export")).find((r) => r.id === test.id).body.outcome,
+  "Failure",
+);
+s.enqueue({
+  ...draft,
+  rev: 1,
+  body: { ...draft.body, stage: "Forming" },
+  files: [],
+});
+s.enqueue({ ...draft, rev: 1, files: [] });
+await s.drain();
+assert.equal(s.jobs().length, 2);
+assert.match(s.jobs()[1].error, /Changed/);
+assert.equal(
+  (await s.pages("/v1/records")).find((r) => r.id === id).body.stage,
+  "Forming",
+);
+s.purge();
+assert.deepEqual(new Session("alice").jobs(), []);
+await assert.rejects(s.request("/v1/me"));
+
+const { default: Studio } = await import("../Studio.tsx");
+const bob = new Session("bob");
+let tree;
+const wait = async () => {
+  for (let i = 0; i < 200; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    if (!bob.working) return;
+  }
+  throw Error("Sync timed out");
+};
+const press = (label) =>
+  act(async () => {
+    const btn = tree.root
+      .findAllByType("Pressable")
+      .find((n) =>
+        n.findAllByType("Text").some((t) => t.children.join("") === label),
+      );
+    assert.ok(btn, "Missing button " + label);
+    await btn.props.onPress();
+    await wait();
+  });
+const input = (label, value) =>
+  act(async () =>
+    tree.root
+      .findAllByType("Input")
+      .find((n) => n.props.accessibilityLabel === label)
+      .props.onChangeText(value),
+  );
+await act(async () => {
+  tree = create(
+    React.createElement(Studio, { s: bob, exit: () => {}, support: () => {} }),
+  );
+});
+await act(wait);
+await press("Capture");
+await input("Name", "Pinch pot");
+await input("Notes", "Keep damp");
+await press("Save to journal");
+await press("View studio");
+await press("View");
+await press("+ Progress");
+await input("Notes", "Trim foot");
+await press("Save to journal");
+await press("Studio");
+await press("View");
+await press("Change stage");
+await press("Trimming");
+await press("Save to journal");
+await press("Studio");
+await press("View");
+await press("Reminder");
+await press("Save to journal");
+await press("Today");
+await press("Done");
+await press("Journal");
+await press("+ Experiment");
+await input("Name", "Tile");
+await press("Pinch pot");
+await press("Mixed");
+await press("Save to journal");
+await press("Journal");
+await press("Compare");
+await press("Studio");
+await press("Compare");
+await press("Clear selection");
+await press("Studio");
+await press("View");
+await press("Archive");
+await press("Studio");
+await press("Archived");
+await press("View");
+await press("Restore");
+const result = await bob.pages("/v1/export");
+assert.equal(result.find((r) => r.kind === "piece").body.stage, "Trimming");
+assert.equal(result.find((r) => r.kind === "piece").body.archive, "no");
+assert.equal(result.find((r) => r.kind === "task").body.status, "done");
+assert.equal(result.find((r) => r.kind === "test").body.outcome, "Mixed");
+assert.ok(result.some((r) => r.body.note === "Trim foot"));
+assert.ok(!result.some((r) => r.id === id));
+await act(async () => tree.unmount());
+db.close();

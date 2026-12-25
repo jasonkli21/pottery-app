@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Separate real-process smoke with password-protected loopback PostgreSQL.
+set -euo pipefail
+unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGPORT PGOPTIONS PGDATABASE PGUSER PGHOST PGPASSWORD PGPASSFILE PGSSLMODE
+cd "$(dirname "$0")/../services/backend"
+dir=$(mktemp -d /tmp/clay.XXXXXXXX)
+umask 077
+openssl rand -hex 20 >"$dir/pass"
+initdb -D "$dir/db" -U postgres --auth-host=scram-sha-256 --auth-local=trust --pwfile="$dir/pass" --locale=C -E UTF8 >/dev/null
+pg_ctl -D "$dir/db" -l "$dir/log" -o "-k $dir -h 127.0.0.1 -p 55438" start
+trap '[[ -z ${api:-} ]] || kill "$api" || true; [[ -z ${worker:-} ]] || kill "$worker" || true; pg_ctl -D "$dir/db" stop; rm -rf "$dir"' EXIT
+export PGHOST="$dir" PGPORT=55438 PGUSER=postgres
+createdb clayday
+psql -Xv ON_ERROR_STOP=1 -d clayday -f migrations/001.sql >/dev/null
+go build -o "$dir/app" .
+export MODE=local OBJECT_DIR="$dir" ADMISSION=on UPLOAD=on WEATHER=on CLIPS=on
+export DATABASE_URL="postgresql://postgres:$(cat "$dir/pass")@127.0.0.1:55438/clayday?sslmode=disable"
+ROLE=api PORT=58080 "$dir/app" & api=$!
+ROLE=worker PORT=58081 "$dir/app" & worker=$!
+sleep 1
+kill -0 "$api"; kill -0 "$worker"
+curl -fsS http://127.0.0.1:58080/health
+curl -fsS -H 'Authorization: Bearer alice' http://127.0.0.1:58080/v1/me
+curl -fsS -H 'Authorization: Bearer alice' -H 'Content-Type: application/json' -d '{"kind":"piece","id":"fe68f24a-acc5-4523-844c-167c0532990e","op":"fe68f24a-acc5-4523-844c-167c0532990e","body":{"title":"Vessel","stage":"Forming"},"rev":0}' http://127.0.0.1:58080/v1/change
+curl -fsS -X POST http://127.0.0.1:58081/tick
+test "$(psql -XAt clayday -c 'select count(*) from record')" = 2

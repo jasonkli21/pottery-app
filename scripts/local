@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")/.."
+export DATABASE_URL=postgresql://clayday:local-only@127.0.0.1:55439/clayday?sslmode=disable
+export MODE=local OBJECT_DIR="$PWD/.local/objects" ADMISSION=on UPLOAD=on CLIPS=on WEATHER=on
+mkdir -p -m 700 "$OBJECT_DIR"
+case "$1" in
+migrate)
+  if [ "$(psql "$DATABASE_URL" -XAtc "select to_regclass('schema_version') is null")" = t ]; then
+    psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 -f services/backend/migrations/001.sql
+  else
+    test "$(psql "$DATABASE_URL" -XAtc 'select version from schema_version')" = 1
+  fi;;
+dev)
+  cd services/backend
+  go build -o ../../.local/clayday .
+  ROLE=api PORT=8080 ../../.local/clayday & api=$!
+  ROLE=worker PORT=8081 ../../.local/clayday & worker=$!
+  trap 'kill "$api" "$worker" 2>/dev/null || true' EXIT
+  while kill -0 "$api" && kill -0 "$worker"; do
+    curl --silent --show-error -fX POST http://127.0.0.1:8081/tick || true
+    sleep 30
+  done;;
+seed)
+  url=http://127.0.0.1:8080/v1
+  curl -fsS -H 'Authorization: Bearer alice' "$url/me"
+  curl -fsS -H 'Authorization: Bearer alice' -H 'Content-Type: application/json' "$url/change" --data '{"op":"57261425-a393-4f22-aeb1-a32deda04a1c","kind":"piece","id":"fe68f24a-acc5-4523-844c-167c0532990e","rev":0,"body":{"stage":"Forming","title":"Practice bowl","clay":"Speckled stoneware","technique":"Wheel"}}';;
+*) exit 2;;
+esac

@@ -1,0 +1,5 @@
+allowBuilds:
+  '@firebase/util': false
+  protobufjs: false
+overrides:
+  '@expo/fingerprint>minimatch': 11.0.22

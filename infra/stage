@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Operator-only, pre-existing isolated staging project. Never target production.
+set -euo pipefail
+: "${STAGING_PROJECT:?}" "${REGION:?}" "${IMAGE:?}" "${SECRET_VERSION:?}" "${APPROVED_STAGING:?}"
+[[ $APPROVED_STAGING == "$STAGING_PROJECT" && $STAGING_PROJECT == *-staging && $IMAGE =~ @sha256:[0-9a-f]{64}$ && $SECRET_VERSION =~ ^[1-9][0-9]*$ ]]
+project=$STAGING_PROJECT
+common="R2_ACCESS=r2-access:$SECRET_VERSION,R2_SECRET=r2-secret:$SECRET_VERSION,R2_BUCKET=r2-bucket:$SECRET_VERSION,R2_ACCOUNT=r2-account:$SECRET_VERSION"
+for role in worker api; do
+  args=(--no-allow-unauthenticated --ingress internal --max-instances 1)
+  keys="$common,DATABASE_URL=db-$role:$SECRET_VERSION"
+  flags="ROLE=$role,MODE=staging,FIREBASE_PROJECT=$project,WEATHER=off,ADMISSION=off,UPLOAD=off,CLIPS=off"
+  if [[ $role == api ]]; then
+    args=(--allow-unauthenticated --ingress all --max-instances 2)
+  else
+    keys="$keys,EXPO_TOKEN=expo-token:$SECRET_VERSION"
+  fi
+  gcloud run deploy "clayday-$role" --project "$project" --region "$REGION" --image "$IMAGE" \
+    --service-account "clayday-$role@$project.iam.gserviceaccount.com" --min-instances 0 --concurrency 6 \
+    --memory 1Gi --cpu 1 --timeout 65 --set-env-vars "$flags" --set-secrets "$keys" "${args[@]}"
+done
+sa="clayday-scheduler@$project.iam.gserviceaccount.com"
+gcloud run services add-iam-policy-binding clayday-worker --project "$project" --region "$REGION" --role roles/run.invoker --member "serviceAccount:$sa"
+uri=$(gcloud run services describe clayday-worker --project "$project" --region "$REGION" --format='value(status.url)')
+verb=create
+if gcloud scheduler jobs describe clayday --project "$project" --location "$REGION" >/dev/null 2>&1; then verb=update; fi
+gcloud scheduler jobs "$verb" http clayday --project "$project" --location "$REGION" --schedule='*/5 * * * *' \
+ --uri "$uri/tick" --oidc-service-account-email "$sa" --oidc-token-audience "$uri" --http-method POST --attempt-deadline=65s

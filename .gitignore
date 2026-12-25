@@ -1,0 +1,15 @@
+node_modules/
+.expo/
+.env*
+!.env.example
+dist/
+.local/
+*.log
+*.jks
+*.p8
+*.p12
+google-services.json
+GoogleService-Info.plist
+android/
+ios/
+.DS_Store

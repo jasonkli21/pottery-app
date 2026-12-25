@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Never inherit a provider, service, remote host or production credential.
+unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGPORT PGOPTIONS PGDATABASE PGUSER PGHOST PGPASSWORD PGPASSFILE PGSSLMODE DATABASE_URL TEST_DATABASE_URL
+cd "$(dirname "$0")/../services/backend"
+dir=$(mktemp -d /tmp/clay.XXXXXXXX)
+initdb -D "$dir/db" -A trust -U postgres --locale=C -E UTF8 >/dev/null
+pg_ctl -D "$dir/db" -l "$dir/log" -o "-k $dir -h ''" start
+trap 'pg_ctl -D "$dir/db" stop; rm -rf "$dir"' EXIT
+export PGHOST="$dir" PGUSER=postgres
+createdb clayday_test
+psql -X -v ON_ERROR_STOP=1 -d clayday_test -f migrations/001.sql >/dev/null
+psql -X -v ON_ERROR_STOP=1 -d clayday_test -c 'create role clayday_api login; create role clayday_worker login' -f ../../infra/grants.sql >/dev/null
+CLAY_SOCKET="$dir" go test -race -count=1 ./...
+pg_dump -Fc clayday_test > "$dir/test.dump"
+createdb restored
+pg_restore -e -d restored "$dir/test.dump"
+test "$(psql -XAt restored -c "select count(*) from record where kind='piece'")" = 2
+test "$(psql -XAt restored -c "select count(*) from record r left join record p on (r.owner,r.parent)=(p.owner,p.id) where r.parent is not null and p.id is null")" = 0
+echo "Disposable restore verified"

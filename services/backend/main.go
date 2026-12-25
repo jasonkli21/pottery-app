@@ -1,0 +1,317 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	firebase "firebase.google.com/go/v4"
+	"firebase.google.com/go/v4/auth"
+	"fmt"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/time/rate"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+	_ "time/tzdata"
+)
+
+type M = map[string]any
+type problem struct {
+	code int
+	msg  string
+}
+
+func fail(code int, msg string) { panic(problem{code, msg}) }
+func check(e error) {
+	if errors.Is(e, pgx.ErrNoRows) {
+		fail(404, "Record unavailable")
+	}
+	if e != nil {
+		panic(e)
+	}
+}
+func require(ok bool) {
+	if !ok {
+		fail(422, "Check fields, dates and length")
+	}
+}
+
+var env = os.Getenv
+
+func must(k string) string {
+	v := env(k)
+	if v == "" {
+		panic("missing " + k)
+	}
+	return v
+}
+
+type server struct {
+	ingress       *rate.Limiter
+	db            *pgxpool.Pool
+	local, worker bool
+	auth          *auth.Client
+	files         storage
+	slots         chan struct{}
+	now           func() time.Time
+}
+type request struct {
+	*server
+	context.Context
+	r     *http.Request
+	w     http.ResponseWriter
+	owner string
+	tx    pgx.Tx
+}
+
+func (q *request) begin()                         { var e error; q.tx, e = q.db.Begin(q); check(e) }
+func (q *request) commit()                        { check(q.tx.Commit(q)); q.tx = nil }
+func (q *request) exec(s string, a ...any)        { _, e := q.tx.Exec(q, s, a...); check(e) }
+func (q *request) row(s string, a ...any) pgx.Row { return q.tx.QueryRow(q, s, a...) }
+func (q *request) decode(v any) {
+	d := json.NewDecoder(http.MaxBytesReader(q.w, q.r.Body, 16384))
+	d.DisallowUnknownFields()
+	require(d.Decode(v) == nil)
+	require(d.Decode(new(any)) == io.EOF)
+}
+func (q *request) count(bucket string, max int) {
+	var n int
+	check(q.row("insert into counter(bucket) values($1) on conflict(bucket,period) do update set n=counter.n+1 returning n", bucket).Scan(&n))
+	if n > max {
+		fail(429, "Daily limit reached. Try again tomorrow UTC.")
+	}
+}
+func (q *request) lock() {
+	check(q.row("select id from account where id=$1 and state='active' for update", q.owner).Scan(new(string)))
+}
+func (q *request) identify() {
+	h := q.r.Header.Get("Authorization")
+	if !strings.HasPrefix(h, "Bearer ") {
+		fail(401, "Sign in again")
+	}
+	uid := h[7:]
+	email := uid
+	recent := true
+	if q.local {
+		if uid != "alice" && uid != "bob" {
+			fail(401, "Sign in again")
+		}
+	} else {
+		t, e := q.auth.VerifyIDTokenAndCheckRevoked(q, uid)
+		if e != nil {
+			if auth.IsIDTokenInvalid(e) || auth.IsIDTokenRevoked(e) || auth.IsUserDisabled(e) || auth.IsIDTokenExpired(e) || auth.IsUserNotFound(e) {
+				fail(401, "Sign in again")
+			}
+			fail(503, "Identity unavailable")
+		}
+		if t.Claims["email_verified"] != true {
+			fail(403, "Verify your email first")
+		}
+		uid = t.UID
+		email, _ = t.Claims["email"].(string)
+		email = strings.ToLower(email)
+		recent = t.AuthTime > q.now().Unix()-300
+	}
+	q.begin()
+	var state string
+	find := func() error {
+		return q.row("select id,state from account where subject=$1", uid).Scan(&q.owner, &state)
+	}
+	e := find()
+	if errors.Is(e, pgx.ErrNoRows) && q.r.URL.Path == "/v1/me" && q.r.Method == "GET" {
+		q.exec("select pg_advisory_xact_lock(401)")
+		e = find()
+		if errors.Is(e, pgx.ErrNoRows) {
+			if env("ADMISSION") != "on" {
+				fail(403, "Beta admission paused")
+			}
+			var ok bool
+			check(q.row("select count(*)<50 and ($1 or exists(select from invite where email=$2)) from account", q.local, email).Scan(&ok))
+			if !ok {
+				fail(403, "Private beta. Contact support for access.")
+			}
+			q.exec("delete from invite where email=$1", email)
+			e = q.row("insert into account(subject) values($1) returning id,state", uid).Scan(&q.owner, &state)
+		}
+	}
+	if errors.Is(e, pgx.ErrNoRows) || state != "" && state != "active" {
+		fail(403, "Account unavailable or deletion pending")
+	}
+	check(e)
+	if q.r.Method != "DELETE" {
+		q.count(q.owner+":requests", 4000)
+	}
+	q.commit()
+	if q.r.Method == "DELETE" && q.r.URL.Path == "/v1/me" {
+		if !recent {
+			fail(401, "Reauthenticate first")
+		}
+		q.begin()
+		q.lock()
+		q.exec("update account set state='deleting' where id=$1", q.owner)
+		q.exec("delete from device where owner=$1", q.owner)
+		q.exec("update asset set status='trash',cleanup=now() where owner=$1", q.owner)
+		q.commit()
+	}
+}
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
+	defer cancel()
+	q := &request{s, ctx, r, w, "", nil}
+	id := rand.Text()
+	w.Header().Set("X-Request-ID", id)
+	w.Header().Set("Cache-Control", "private,no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	code := 200
+	defer func() {
+		if q.tx != nil {
+			q.tx.Rollback(context.Background())
+		}
+		if e := recover(); e != nil {
+			p, ok := e.(problem)
+			if !ok {
+				p = problem{503, "Temporarily unavailable"}
+				slog.Error("request failed", "type", fmt.Sprintf("%T", e), "request", id)
+			}
+			code = p.code
+			w.WriteHeader(code)
+			json.NewEncoder(w).Encode(M{"error": p.msg, "request": id})
+		}
+		slog.Info("request", "id", id, "status", code, "worker", s.worker)
+	}()
+	if s.ingress != nil && !s.ingress.Allow() {
+		fail(429, "Busy. Try again shortly.")
+	}
+	route := r.Method + " " + r.URL.Path
+	var result any = M{"ok": true}
+	if route == "GET /health" {
+		// Liveness only. Never let anonymous probes keep Neon awake.
+		result = M{"ok": true}
+	} else if s.worker {
+		if route != "POST /tick" {
+			fail(404, "Unknown route")
+		}
+		q.tick()
+	} else {
+		q.identify()
+		switch route {
+		case "DELETE /v1/me":
+		case "GET /v1/me":
+			result = q.me()
+		case "GET /v1/records", "GET /v1/export":
+			result = q.list()
+		case "POST /v1/change":
+			q.change()
+		case "POST /v1/media":
+			q.upload()
+		case "GET /v1/media":
+			q.download()
+			return
+		case "POST /v1/device":
+			q.device()
+		case "GET /v1/weather":
+			result = q.weather()
+		default:
+			fail(404, "Unknown route")
+		}
+	}
+	json.NewEncoder(w).Encode(result)
+}
+
+var loop = regexp.MustCompile(`^(localhost|127\.0\.0\.1)$`)
+
+func config(local bool, dsn string) *pgxpool.Config {
+	u, e := url.Parse(dsn)
+	check(e)
+	c, e := pgxpool.ParseConfig(dsn)
+	check(e)
+	cc := c.ConnConfig
+	if len(cc.Fallbacks) > 0 || u.Hostname() != cc.Host || u.Scheme != "postgresql" || env("PGSERVICE") != "" || env("PGHOSTADDR") != "" {
+		panic("unsafe database")
+	}
+	if local {
+		if env("K_SERVICE") != "" || env("K_REVISION") != "" || !loop.MatchString(cc.Host) || cc.Database != "clayday" {
+			panic("unsafe local configuration")
+		}
+	} else if env("FIREBASE_AUTH_EMULATOR_HOST") != "" || env("STORAGE_EMULATOR_HOST") != "" || !strings.HasSuffix(cc.Host, ".neon.tech") || !strings.Contains(cc.Host, "-pooler.") || u.RawQuery != "sslmode=verify-full" || cc.TLSConfig == nil || cc.TLSConfig.InsecureSkipVerify {
+		panic("unsafe hosted configuration")
+	}
+	c.MaxConns = 5
+	c.MinConns = 0
+	c.MaxConnIdleTime = time.Minute
+	cc.DefaultQueryExecMode = pgx.QueryExecModeDescribeExec
+	cc.RuntimeParams["timezone"] = "UTC"
+	cc.ConnectTimeout = 5 * time.Second
+	return c
+}
+func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	mode := must("MODE")
+	role := must("ROLE")
+	if mode != "local" && mode != "staging" && mode != "production" || role != "api" && role != "worker" {
+		panic("invalid mode")
+	}
+	s := &server{ingress: rate.NewLimiter(35, 70), local: mode == "local", worker: role == "worker", slots: make(chan struct{}, 1), now: time.Now}
+	var e error
+	s.db, e = pgxpool.NewWithConfig(ctx, config(s.local, must("DATABASE_URL")))
+	check(e)
+	defer s.db.Close()
+	addr := ":" + must("PORT")
+	if s.local {
+		addr = "127.0.0.1" + addr
+		s.files = disk(must("OBJECT_DIR"))
+	} else {
+		if env("K_SERVICE") != "clayday-"+role {
+			panic("use designated Cloud Run service")
+		}
+		for _, key := range []string{"ADMISSION", "UPLOAD", "CLIPS", "WEATHER"} {
+			if !one(must(key), "on|off") {
+				panic("invalid switch")
+			}
+		}
+		app, e := firebase.NewApp(ctx, &firebase.Config{ProjectID: must("FIREBASE_PROJECT")})
+		check(e)
+		s.auth, e = app.Auth(ctx)
+		check(e)
+		s.files = bucket()
+		if env("WEATHER") == "on" {
+			must("WEATHER_KEY")
+		}
+		if s.worker {
+			must("EXPO_TOKEN")
+		}
+	}
+	srv := http.Server{Addr: addr, Handler: s, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 35 * time.Second, WriteTimeout: 65 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	go func() {
+		if e := srv.ListenAndServe(); e != http.ErrServerClosed {
+			slog.Error("listen failed")
+			stop()
+		}
+	}()
+	<-ctx.Done()
+	shutdown, cancel := context.WithTimeout(context.Background(), 9*time.Second)
+	defer cancel()
+	srv.Shutdown(shutdown)
+}
+
+// Recover here only to roll back before the HTTP boundary maps errors.
+func (q *request) finish() {
+	if e := recover(); e != nil {
+		q.tx.Rollback(context.Background())
+		q.tx = nil
+		panic(e)
+	}
+	q.commit()
+}
