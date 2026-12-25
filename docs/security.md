@@ -10,3 +10,20 @@
 | Unsafe operator | Socket-only disposable integration cluster with per-run database marker and empty-account check, isolated TCP smoke, pinned dependencies, secret scan, manual staging with digest and numbered secret versions. | Review IAM and backup access separately. No automatic production path. Rehearse rollback and deletion after restore. |
 
 Worker authorization relies on Cloud Run IAM plus internal ingress. Never expose the container or grant anonymous invocation. The API is the only publicly invokable runtime. Do not enable browser CORS. Treat default request logging, shell history, crash dumps, native build logs and trace headers as separate disclosure risks. Do not add credential-bearing URLs to logs or support tickets.
+
+## Phase 2 access matrix
+
+| Principal | Permitted | Denied |
+|---|---|---|
+| Anonymous, revoked, wrong project or unverified | Liveness only on API | All private and member data, including range requests |
+| Verified but unadmitted | Admission check through /me | Journal and community |
+| Admitted | Own studio, reviewed eligible projections and member media when open, report and block, terms and own profile submission | Foreign private IDs and object keys, other members’ pending work, moderation |
+| Active approved maker | Above plus contributions, follows, comments, likes and private saves | Self follow, impersonation, writing to hidden or blocked work |
+| Suspended or community closed | Studio, own management and export, withdrawal, deletion, safety actions on otherwise eligible targets | Member browsing and new engagement |
+| Disabled or deleting | No app data | Including own media and public identity |
+| Moderator | Separate database role, review projection, charged preview lookup, revision-checked decisions | No record, device, account, raw asset table or direct audit mutation grants |
+| Worker | Private delivery, identity and charged object cleanup, limited review expiry function | No moderation decisions or review data export |
+
+Every ordinary fetch checks the active viewer. SQL checks the author's account, participation and profile and both directions of block, including comment parents. Counts apply visibility to participants. A committed revocation stops new requests. It cannot retract in-flight responses, photographs of a screen or previously exported copies. No long-lived public URLs. Navigation and backgrounding tear down previews. A new session attempts to remove residual member cache. Device sandbox, backup isolation and crash cleanup still need hardware testing.
+
+Management queries deliberately expose the viewer's own submissions, including pending and withdrawn work. Private bookmarks and connections appear in owner export only when targets are eligible, with block IDs for unblocking. Account deletion clears publication rows synchronously, then the worker removes objects, identity and dependent records. Do not log bodies, query parameters, DB bind values, operator output or request headers. Treat runtime DB credentials, object credentials and the moderator binary as privileged. Database grants protect the operator boundary, but the API remains trusted for owner isolation. Protect moderator storage credentials separately because bucket read authority can exceed the CLI preview policy.

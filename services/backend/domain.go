@@ -122,7 +122,7 @@ func (q *request) change() {
 		require(c.Rev == 0)
 		q.exec("insert into retired values($1,true,$2) on conflict do nothing", q.owner, c.ID)
 		q.exec("update record set body=body-'cover',rev=rev+1,updated=now() where owner=$1 and kind='piece' and body->>'cover'=$2", q.owner, c.ID)
-		check(q.row("update asset set status='trash',cleanup=now() where owner=$1 and id=$2 returning id", q.owner, c.ID).Scan(new(string)))
+		check(q.row("update asset set status='trash',cleanup=now() where owner=$1 and id=$2 and target is not null returning id", q.owner, c.ID).Scan(new(string)))
 		return
 	}
 	require(one(c.Kind, "piece|task|entry|test|profile|glaze|clay"))

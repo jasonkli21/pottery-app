@@ -73,6 +73,11 @@ export class Session {
   scope: string;
   stop = new AbortController();
   busy = false;
+  mediaUnavailable = false;
+  socialBusy = false;
+  setSocialBusy(busy: boolean) {
+    this.socialBusy = busy;
+  }
   paused = false;
   inFlight = "";
   notify = () => {};
@@ -87,6 +92,13 @@ export class Session {
           user.uid;
     if (!/^[a-zA-Z0-9_-]+$/.test(this.scope))
       throw Error("Invalid account identifier");
+    // Community media has no offline path. Reap remnants after a process kill.
+    try {
+      const temporary = new Directory(Paths.cache, this.scope, "member");
+      if (temporary.exists) temporary.delete();
+    } catch {
+      this.mediaUnavailable = true;
+    }
   }
   // Android exposes one pending result for the entire application.
   beginPick(draft: string) {
@@ -200,7 +212,12 @@ export class Session {
   >(
     path: P,
     method: M = "get" as M,
-    body?: Change | Types["Device"] | File,
+    body?:
+      | Change
+      | Types["Discovery"]
+      | Types["SocialChange"]
+      | Types["Device"]
+      | File,
     headers: Partial<
       Record<
         | "X-Clayday-after"
@@ -211,8 +228,9 @@ export class Session {
       >
     > = {},
     video = false,
+    signal?: AbortSignal,
   ): Promise<
-    P extends "/v1/media"
+    P extends "/v1/media" | "/v1/community/media" | "/v1/community/card"
       ? M extends "get"
         ? Uint8Array
         : Json<P, M>
@@ -223,6 +241,8 @@ export class Session {
     const controller = new AbortController(),
       cancel = () => controller.abort(),
       timeout = setTimeout(cancel, 65000);
+    signal?.addEventListener("abort", cancel);
+    if (signal?.aborted) cancel();
     this.stop.signal.addEventListener("abort", cancel);
     try {
       const media = body instanceof File;
@@ -246,13 +266,17 @@ export class Session {
         throw new Fault(response.status, msg?.error || "Service unavailable");
       }
       const data =
-        path === "/v1/media" && method === "get"
+        (path === "/v1/media" ||
+          path === "/v1/community/media" ||
+          path === "/v1/community/card") &&
+        method === "get"
           ? await response.bytes()
           : await response.json();
       this.guard();
       return data;
     } finally {
       clearTimeout(timeout);
+      signal?.removeEventListener("abort", cancel);
       this.stop.signal.removeEventListener("abort", cancel);
     }
   }

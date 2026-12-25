@@ -193,9 +193,9 @@ func (q *request) tick() {
 	var owner, uid string
 	e := q.row("select id,subject from account where state='deleting' and retry<=now() and not exists(select from asset where owner=account.id) limit 1 for update skip locked").Scan(&owner, &uid)
 	if e == nil {
-		if !q.local {
+		if !q.local || q.removeIdentity != nil {
 			ctx, cancel := context.WithTimeout(q, 5*time.Second)
-			e = q.auth.DeleteUser(ctx, uid)
+			e = q.removeIdentity(ctx, uid)
 			cancel()
 		}
 		if e == nil || auth.IsUserNotFound(e) {
@@ -209,6 +209,7 @@ func (q *request) tick() {
 	} else if e != pgx.ErrNoRows {
 		check(e)
 	}
+	q.exec("select prune_reviews()")
 	q.exec("delete from counter where period<current_date-2")
 	q.exec(`insert into delivery(owner,id,generation,token,wake)
 select r.owner,r.id,r.rev,d.token,$1 from record r join device d using(owner) join account a on a.id=r.owner

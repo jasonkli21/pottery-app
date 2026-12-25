@@ -98,6 +98,7 @@ func TestJournal(t *testing.T) {
 		return r
 	}
 	call := func(user, method, path string, v any, want int) []byte {
+		t.Helper()
 		raw, _ := json.Marshal(v)
 		mime := "application/json"
 		if b, ok := v.([]byte); ok {
@@ -130,18 +131,30 @@ func TestJournal(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	t.Setenv("ADMISSION", "verified")
+	t.Setenv("APPROVE_SIGNUP", "")
+	call(alice, "GET", "/v1/me", nil, 403)
+	t.Setenv("APPROVE_SIGNUP", "bounded-50")
 	codes := make(chan int, 2)
-	for _, u := range []string{alice, "bob"} {
-		go func() {
-			r := httptest.NewRequest("GET", "/v1/me", nil)
-			r.Header.Set("Authorization", "Bearer "+u)
-			w := httptest.NewRecorder()
-			s.ServeHTTP(w, r)
-			codes <- w.Code
-		}()
-	}
-	if a, b := <-codes, <-codes; !((a == 200 && b == 403) || (a == 403 && b == 200)) {
-		t.Fatalf("seat race %d %d", a, b)
+	for _, mode := range []string{"verified", "on"} {
+		t.Setenv("ADMISSION", mode)
+		for _, u := range []string{alice, "bob"} {
+			go func() {
+				r := httptest.NewRequest("GET", "/v1/me", nil)
+				r.Header.Set("Authorization", "Bearer "+u)
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, r)
+				codes <- w.Code
+			}()
+		}
+		if a, b := <-codes, <-codes; !((a == 200 && b == 403) || (a == 403 && b == 200)) {
+			t.Fatalf("seat race %d %d", a, b)
+		}
+		if mode == "verified" {
+			if _, e = db.Exec(context.Background(), "delete from account where subject in ('alice','bob')"); e != nil {
+				t.Fatal(e)
+			}
+		}
 	}
 	_, e = db.Exec(context.Background(), "delete from account where subject like 'fixture%'")
 	if e != nil {
@@ -357,6 +370,9 @@ func TestJournal(t *testing.T) {
 	assertN("select count(*) from delivery", 0)
 	assertN("select count(*) from record where kind='entry'", 3)
 	call(alice, "GET", "/v1/records", nil, 200)
+	_, poster := photo(img.Bytes())
+	sqlExec("update asset set poster_hash=null where id=$1", pic)
+	socialPath := exerciseCommunity(t, &s, asRole("moderator"), call, id, entry, pic, vid, img.Bytes(), func() { sqlExec("update asset set poster_hash=sha256($2::bytea) where id=$1", pic, poster) })
 	// A removed attachment cannot be reinstated by an old pending upload after physical cleanup.
 	mut(change{Op: "10000000-0000-4000-8000-000000000010", ID: vid, Kind: "media", Delete: true}, 200)
 	s.worker = true
@@ -370,7 +386,10 @@ func TestJournal(t *testing.T) {
 	assertN("select count(*) from record where kind='test' and parent is null", 1)
 	mut(change{Op: "10000000-0000-4000-8000-000000000009", ID: id, Kind: "piece", Body: c.Body}, 409)
 	call(alice, "GET", path, nil, 404)
+	call("bob", "GET", socialPath, nil, 200)
 	call(alice, "DELETE", "/v1/me", nil, 200)
+	call("bob", "GET", socialPath, nil, 404)
+	assertN("select count(*) from handle_hold", 1)
 	call(alice, "GET", "/v1/me", nil, 403)
 	s.worker = true
 	s.db = workerPool
@@ -383,10 +402,24 @@ func TestJournal(t *testing.T) {
 	}
 	tick()
 	assertN("select count(*) from asset", 0)
+	s.removeIdentity = func(context.Context, string) error { return errors.New("synthetic identity outage") }
+	tick()
+	assertN("select count(*) from account where state='deleting'", 1)
+	sqlExec("update account set retry=now() where state='deleting'")
+	s.removeIdentity = nil
 	tick()
 	assertN("select count(*) from account", 1)
 	s.worker = false
 	s.db = apiPool
+	// A third synthetic maker has no local login. Verify account status
+	// independently from publication and profile approval before the UI journey.
+	sqlExec("insert into account(subject,state,terms) values('fixture-maker','disabled',1)")
+	sqlExec("insert into publication(owner,kind,handle,snapshot,state) select id,'profile','kiln_test','{}','live' from account where subject='fixture-maker'")
+	sqlExec(`insert into publication(owner,kind,snapshot,state) select id,'post','{"caption":"Fixture glaze test"}','live' from account where subject='fixture-maker'`)
+	if bytes.Contains(call("bob", "POST", "/v1/community/query", M{"view": "explore"}, 200), []byte("Fixture glaze")) {
+		t.Fatal("disabled contributor visible")
+	}
+	sqlExec("update account set state='active' where subject='fixture-maker'")
 	api := httptest.NewServer(&s)
 	defer api.Close()
 	if err := os.WriteFile(dir+"/photo.jpg", img.Bytes(), 0600); err != nil {
@@ -395,6 +428,9 @@ func TestJournal(t *testing.T) {
 	if b, e := exec.Command("node", "../../apps/mobile/test/journey.mjs", api.URL, dir).CombinedOutput(); e != nil {
 		t.Fatalf("client: %s %v", b, e)
 	}
+	assertN("select count(*) from complaint", 1)
+	assertN("select count(*) from edge where kind='block'", 1)
+	assertN("select count(*) from edge where kind<>'block'", 0)
 }
 
 func TestHostedAuth(t *testing.T) {

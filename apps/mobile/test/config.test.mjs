@@ -40,3 +40,32 @@ test("beta rejects missing or mixed credentials and uses a separate app sandbox"
     app.android.package,
   );
 });
+
+test("production requires explicit matching project and API", () => {
+  const prod = {
+    EAS_BUILD_PROFILE: "production",
+    EXPO_PUBLIC_ENV: "production",
+    EXPO_PUBLIC_LOCAL: "no",
+    EXPO_PUBLIC_API: "https://api.invalid",
+    EXPO_PUBLIC_FIREBASE_PROJECT: "fixture-prod",
+    EXPO_PUBLIC_PROJECT_ID: "fixture",
+    EXPO_PUBLIC_SUPPORT: "contact@example.invalid",
+    EXPO_PUBLIC_FIREBASE_KEY: "fixture",
+    EXPO_PUBLIC_FIREBASE_APP: "fixture",
+    EXPO_PUBLIC_POLICY: "https://policy.invalid",
+  };
+  assert.notEqual(config(prod).status, 0);
+  const approved = {
+    ...prod,
+    APPROVED_PRODUCTION_API: prod.EXPO_PUBLIC_API,
+    APPROVED_PRODUCTION_PROJECT: prod.EXPO_PUBLIC_FIREBASE_PROJECT,
+  };
+  assert.equal(
+    JSON.parse(config(approved).stdout).ios.bundleIdentifier,
+    "studio.clayday.app",
+  );
+  assert.notEqual(
+    config({ ...approved, EXPO_PUBLIC_ENV: "staging" }).status,
+    0,
+  );
+});

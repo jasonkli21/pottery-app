@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Alert,
+  Linking,
   AppState,
   BackHandler,
   View,
@@ -45,7 +46,8 @@ import {
 import { Editor, fresh, names } from "./Editor";
 import { Media, cache, BeforeAfter } from "./Media";
 import { Clock, permission } from "./Timer";
-const tabs = ["Today", "Studio", "Capture", "Journal", "Settings"];
+import Community, { startProcess } from "./Community";
+const tabs = ["Today", "Studio", "Capture", "Journal", "Community"];
 const when = (s: string) => new Date(s).toLocaleString();
 const latest = (a: Row, b: Row) =>
   Date.parse(b.updated) - Date.parse(a.updated) || a.id.localeCompare(b.id);
@@ -362,7 +364,10 @@ export default function Studio({ s, exit, support }: Props) {
       on={() =>
         ask(
           "Sign out and clear this device?",
-          jobs.length || draft
+          jobs.length ||
+            draft ||
+            s.read("socialDraft", null) ||
+            s.read("pendingComment", null)
             ? "Pending drafts and uploads will be lost. Sync first to keep your work."
             : "Local data and timers will be cleared.",
           () => run(() => logout()),
@@ -470,6 +475,15 @@ export default function Studio({ s, exit, support }: Props) {
     return (
       <RowBox>
         <B title="Edit" on={() => edit(fresh(r.kind, "", r))} />
+        {(r.kind === "piece" || r.kind === "test") && (
+          <B
+            title="Share process"
+            on={() => {
+              startProcess(s, r);
+              go("Community");
+            }}
+          />
+        )}
         {r.kind === "piece" && (
           <B
             title={r.body.archive === "yes" ? "Restore" : "Archive"}
@@ -506,8 +520,8 @@ export default function Studio({ s, exit, support }: Props) {
             ask(
               "Delete " + names[r.kind].toLowerCase() + "?",
               r.kind === "piece"
-                ? "Entries, reminders and attached media will be deleted. Experiments stay unlinked."
-                : "Attached media will be deleted. Material names on earlier records stay.",
+                ? "Entries, reminders and attached media will be deleted. Experiments stay unlinked. Community copies remain until deleted in My work."
+                : "Attached media will be deleted. Material names on earlier records stay. Community copies remain until deleted in My work.",
               () =>
                 run(async () => {
                   await modify(r, {}, true);
@@ -996,12 +1010,44 @@ export default function Studio({ s, exit, support }: Props) {
       </>
     );
   }
-  async function exportData() {
-    const records = await s.pages("/v1/export");
-    const f = new File(cache(s), "clayday.json");
+  async function exportData(community = false) {
+    const records = community ? undefined : await s.pages("/v1/export");
+    const publications: Types["Publication"][] = [];
+    let connections: Types["Community"]["edges"];
+    let social: Types["Community"] | undefined;
+    if (community) {
+      social = await s.request("/v1/community/query", "post", {
+        view: "export",
+      });
+      connections = social.edges;
+      for (let i = 0; i < 85; i++) {
+        publications.push(...social.items);
+        if (social.items.length < 12) break;
+        social = await s.request("/v1/community/query", "post", {
+          view: "export",
+          before: social.items.at(-1)?.cursor,
+        });
+      }
+    }
+    const f = new File(
+      cache(s),
+      community ? "clayday-community.json" : "clayday.json",
+    );
     try {
       s.guard();
-      await f.write(JSON.stringify({ schema: 1, records }, null, 2));
+      await f.write(
+        JSON.stringify(
+          {
+            schema: 2,
+            records,
+            publications: community ? publications : undefined,
+            terms: social?.terms,
+            connections,
+          },
+          null,
+          2,
+        ),
+      );
       s.guard();
       await Sharing.shareAsync(f.uri, { mimeType: "application/json" });
     } finally {
@@ -1062,16 +1108,36 @@ export default function Studio({ s, exit, support }: Props) {
             until synced. Optional weather sends rounded coordinates to Google.
             Media copies and shared exports leave the app’s protection.
           </P>
-          <B title="Export journal JSON" on={() => run(exportData)} />
+          <B title="Export journal JSON" on={() => run(() => exportData())} />
+          <B
+            title="Export community JSON"
+            on={() => run(() => exportData(true))}
+          />
+          <P>
+            Member profiles and selected copies go through human review.
+            Deleting a journal source leaves its community copy in My work. Use
+            Export my file there for published media.
+          </P>
           <P>Open any attachment and choose Save a copy to export its file.</P>
-          <B title="Contact beta support" on={support} />
+          {process.env.EXPO_PUBLIC_POLICY && (
+            <B
+              title="Privacy, guidelines and deletion"
+              on={() =>
+                Linking.openURL(process.env.EXPO_PUBLIC_POLICY!).catch(() =>
+                  Alert.alert("Could not open policy"),
+                )
+              }
+            />
+          )}
+          <B title="Contact support" on={support} />
           {leave}
         </Card>
         <Card>
           <H>Delete account</H>
           <P>
-            Immediately blocks access. Your records, media and identity are
-            queued for removal. Backups may persist for 30 days.
+            Immediately blocks access and removes community work. Your records,
+            media and identity are queued for removal. Backups may persist for
+            30 days.
           </P>
           {!demo && (
             <Field
@@ -1122,7 +1188,7 @@ export default function Studio({ s, exit, support }: Props) {
               color: tab === screen || i === 2 ? clay : sage,
             }}
           >
-            {["☼", "▦", "＋", "≡", "⚙"][i]}
+            {["☼", "▦", "＋", "≡", "◎"][i]}
           </Text>
           <Text
             style={{
@@ -1137,10 +1203,23 @@ export default function Studio({ s, exit, support }: Props) {
       ))}
     </View>
   ) : undefined;
+  if (me && screen === "Community")
+    return (
+      <Community
+        s={s}
+        rows={rows}
+        footer={footer}
+        settings={() => go("Settings")}
+        support={support}
+      />
+    );
   return (
     <Page screen={screen + selected} footer={footer}>
       <RowBox>
         <Label>CLAYDAY / {demo ? "LOCAL" : "PRIVATE"}</Label>
+        {me && screen !== "Settings" && (
+          <B title="Settings" on={() => go("Settings")} />
+        )}
         {me && (jobs.length > 0 || inflight) && (
           <B title={jobs.length + " pending"} on={() => setScreen("Sync")} />
         )}

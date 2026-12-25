@@ -1,8 +1,8 @@
 # Clayday
 
-Private pottery journal for independent makers. Today holds studio checks. Studio tracks pieces from first form through corrections, repeated firings and failures. Journal keeps reusable materials, experiments and comparisons. There are no public routes, payments or automatic readiness assessments.
+Private pottery journal for independent makers. Today holds studio checks. Studio tracks pieces from first form through corrections, repeated firings and failures. Journal keeps reusable materials, experiments and comparisons. Community is optional. Only signed-in, admitted members can see approved submissions. Studio edits never publish automatically. No payments or automatic readiness assessments.
 
-**Local development only until release gates pass.** Read [independent review and release gates](docs/phase-1-review.md), [original status and evidence](docs/phase-1-status.md), [decisions](docs/decisions.md), [security](docs/security.md) and [operations](docs/ops-runbook.md).
+**Local development only until release gates pass.** Read the [Phase 2 evidence and launch gates](docs/phase-2-status.md). Read [independent review and release gates](docs/phase-1-review.md), [original status and evidence](docs/phase-1-status.md), [decisions](docs/decisions.md), [security](docs/security.md) and [operations](docs/ops-runbook.md).
 
 ## Run without a provider account
 
@@ -17,7 +17,7 @@ make dev
 
 Another terminal can run `make seed` to add one synthetic practice bowl to Alice. Skip seed for the empty state. The local API uses only Alice and Bob. Example health check and authenticated request are `curl -f http://127.0.0.1:8080/health` and `curl -f -H 'Authorization: Bearer alice' http://127.0.0.1:8080/v1/records`. Worker listens on 8081 and receives local ticks every 30 seconds. DB listens on 127.0.0.1 port 55439. Objects live under ignored .local/objects. Stop with Ctrl+C and `docker compose -f infra/compose.yaml stop`. The DB volume persists.
 
-Run `make migrate` on existing local v1 databases before restarting both processes. Schema 002 and the regenerated mobile client go together. API 1.1 moves media and cursor parameters into X-Clayday headers. Old clients must be rebuilt. Local builds use studio.clayday.app.local and beta builds studio.clayday.app.staging. Changing app identifiers creates separate app storage. Sync or export unsent work in the original build first.
+Run `make migrate` on existing local v1 or v2 databases before restarting both processes. Schema 003 and the regenerated mobile client go together. API 1.1 moves media and cursor parameters into X-Clayday headers. Old clients must be rebuilt. Local builds use studio.clayday.app.local and beta builds studio.clayday.app.staging. Changing app identifiers creates separate app storage. Sync or export unsent work in the original build first.
 
 Build the development client once per platform and after native dependency changes. In apps/mobile run one of
 
@@ -43,3 +43,9 @@ Use a clean checkout for hosted builds so local native networking settings canno
 - `make smoke` checks the two built executables against a second disposable cluster. Reserve loopback ports 55438, 58080 and 58081.
 - `make verify` includes test, generation, drift check, TypeScript, ESLint, vet, formatting and shell checks. `make scan` adds govulncheck, pnpm audit and Gitleaks 8.30 on PATH. Use a regular Node executable capable of loading native ESLint resolver modules.
 - In apps/mobile run `EXPO_PUBLIC_API=https://staging.invalid pnpm exec expo export --platform all` to verify both JS bundles. This does not sign, submit or publish a build.
+
+## Try the maker community locally
+
+Run the local migration and restart both binaries. In a synthetic journal, go to Community → My work, accept the guidelines and create a profile. Alternatively, run `scripts/local community-seed` to submit a synthetic Alice profile. Follow the [review instructions](docs/ops-runbook.md#member-community) to approve it, repeat the seed for the demo bowl and review that post. Sign in as Bob to browse. The seed never takes a snapshot of an existing journal. A real piece or experiment starts in its detail view under Share process. Review is a separate command with no network listener. Keep review files outside this repository.
+
+API 1.2 adds five authenticated community routes. Use version 003 of the database, update grants and restart worker and API together. Hosted switches remain off. See the [release checklist](docs/release-checklist.md) and [unconfigured support template](support/index.html). No credential, admission approval or public address is bundled.

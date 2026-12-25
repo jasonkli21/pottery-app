@@ -14,7 +14,7 @@ export function cache(s: Session) {
   if (!d.exists) d.create({ idempotent: true });
   return d;
 }
-function Player({ uri }: { uri: string }) {
+export function Player({ uri }: { uri: string }) {
   const player = useVideoPlayer(uri);
   return <VideoView player={player} style={styles.image} nativeControls />;
 }
@@ -122,7 +122,11 @@ export function Media({
               danger
               title="Remove"
               on={() =>
-                ask("Remove attachment?", "The journal text stays.", remove)
+                ask(
+                  "Remove attachment?",
+                  "The journal text stays. Community copies remain until deleted in My work.",
+                  remove,
+                )
               }
             />
           )}
@@ -136,6 +140,8 @@ export async function attach(
   d: Draft,
   update: (d: Draft) => boolean,
   source: "Photo" | "Clip" | "Library" | "Recover",
+  draftKey = "draft",
+  maxFiles = 12,
 ) {
   const options: Picker.ImagePickerOptions = {
     mediaTypes:
@@ -173,7 +179,7 @@ export async function attach(
         ? await Picker.launchImageLibraryAsync({
             ...options,
             allowsMultipleSelection: true,
-            selectionLimit: Math.max(1, 12 - d.files.length),
+            selectionLimit: Math.max(1, maxFiles - d.files.length),
           })
         : await Picker.launchCameraAsync(options);
   s.guard();
@@ -183,8 +189,8 @@ export async function attach(
   }
   if (!result || "code" in result || result.canceled) return;
   for (const a of result.assets) {
-    if (d.files.length >= 12)
-      throw new Fault(422, "Up to 12 attachments per entry.");
+    if (d.files.length >= maxFiles)
+      throw new Fault(422, "Attachment limit reached.");
     const video = a.type === "video";
     let uri = a.uri;
     if (video) {
@@ -224,7 +230,7 @@ export async function attach(
       if (destination.exists) destination.delete();
       throw e;
     }
-    const latest = s.read<Draft | null>("draft", null);
+    const latest = s.read<Draft | null>(draftKey, null);
     if (!latest || latest.id !== d.id) {
       s.file(file.id).delete();
       throw new Fault(409, "Draft was closed.");

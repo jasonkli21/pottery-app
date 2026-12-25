@@ -20,7 +20,80 @@ const fields =
   "title note stage type technique clay glaze application cone atmosphere dimensions weight outcome failures collection tags archive event status due zone units city lat lon humidity covered push suggest dismiss source result cover lesson".split(
     " ",
   );
+const choice = (values) => ({ ...str, enum: values.split(" ") });
 const schemas = {
+  Snapshot: obj(
+    Object.fromEntries(
+      "caption name bio type technique clay glaze cone atmosphere failures lesson outcome step1 step2 step3 step4 step5 step6"
+        .split(" ")
+        .map((k) => [k, str]),
+    ),
+    [],
+  ),
+  Selection: obj({ id, rev: num, media: list(id) }),
+  SocialChange: obj(
+    {
+      op: id,
+      action: choice(
+        "terms profile post edit delete withdraw follow unfollow like unlike save unsave comment report block unblock",
+      ),
+      id,
+      rev: num,
+      terms: num,
+      handle: str,
+      reason: str,
+      snapshot: ref("Snapshot"),
+      sources: list(ref("Selection")),
+      uploads: list(id),
+      cover: id,
+    },
+    ["op", "action", "rev"],
+  ),
+  Discovery: obj(
+    {
+      view: choice(
+        "explore following saved makers profile detail posts comments mine export blocked",
+      ),
+      id,
+      before: str,
+      filter: str,
+      value: str,
+      search: str,
+    },
+    ["view"],
+  ),
+  Publication: obj({
+    id,
+    author: id,
+    authorRev: num,
+    handle: str,
+    kind: choice("profile post comment"),
+    state: choice("pending live hidden withdrawn"),
+    cursor: str,
+    rev: num,
+    snapshot: ref("Snapshot"),
+    media: list(obj({ id, video: bool, step: num })),
+    mine: bool,
+    following: bool,
+    saved: bool,
+    liked: bool,
+    followers: num,
+    follows: num,
+    likes: num,
+    comments: num,
+  }),
+  Community: obj(
+    {
+      items: list(ref("Publication")),
+      self: ref("Publication"),
+      schema: num,
+      terms: num,
+      edges: list(obj({ id, action: str })),
+      open: bool,
+      posting: bool,
+    },
+    ["items", "schema", "terms", "open", "posting"],
+  ),
   Body: obj(
     Object.fromEntries(fields.map((k) => [k, { ...str, maxLength: 2048 }])),
     [],
@@ -101,6 +174,13 @@ const api = (operationId, response = "Ok", body, headers = []) => ({
   },
 });
 const paths = {
+  "/v1/community/query": { post: api("browse", "Community", "Discovery") },
+  "/v1/community/change": { post: api("participate", "Ok", "SocialChange") },
+  "/v1/community/stage": { post: api("stage", "Ok", "Media", ["id"]) },
+  "/v1/community/media": {
+    get: api("communityMedia", "Media", null, ["id", "thumb"]),
+  },
+  "/v1/community/card": { get: api("progressCard", "Media", null, ["id"]) },
   "/v1/me": { get: api("me", "Me"), delete: api("deleteAccount") },
   "/v1/records": { get: api("records", "Page", null, ["after"]) },
   "/v1/export": { get: api("exportJournal", "Page", null, ["after"]) },
@@ -124,7 +204,7 @@ writeFileSync(
   JSON.stringify(
     {
       openapi: "3.0.3",
-      info: { title: "Clayday", version: "1.1.0" },
+      info: { title: "Clayday", version: "1.2.0" },
       components: {
         schemas,
         securitySchemes: { firebase: { type: "http", scheme: "bearer" } },

@@ -41,13 +41,13 @@ globalThis.send = async (url, opts) => {
 };
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const mocks = {
-  "react-native": `export const Alert={alert:(t,m,opts)=>{if(opts)opts[1].onPress();else throw Error(t+m)}},Text='Text',Pressable='Pressable',TextInput='Input',View='View',Platform={OS:'ios'},ScrollView='ScrollView',KeyboardAvoidingView='Keyboard',StyleSheet={create:x=>x},AppState={addEventListener:()=>({remove(){}})},BackHandler=AppState`,
+  "react-native": `export const Linking={},Image="Image",FlatList=({data,renderItem,ListHeaderComponent,ListFooterComponent})=>[ListHeaderComponent,...data.map(item=>renderItem({item})),ListFooterComponent],Alert={alert:(t,m,opts)=>{if(opts)opts[1].onPress();else throw Error(t+m)}},Text='Text',Pressable='Pressable',TextInput='Input',View='View',Platform={OS:'ios'},ScrollView='ScrollView',KeyboardAvoidingView='Keyboard',StyleSheet={create:x=>x},AppState={addEventListener:()=>({remove(){}})},BackHandler=AppState`,
   "react-native-safe-area-context": 'export const SafeAreaView="SafeAreaView"',
   "expo-notifications":
     "export const addNotificationResponseReceivedListener=()=>({remove(){}})",
   "expo-sharing": "export const shareAsync=async()=>{}",
   "./Media":
-    'export const Media="Media",BeforeAfter="BeforeAfter",cache=()=>{},attach=async()=>{}',
+    'export const Player="Player",Media="Media",BeforeAfter="BeforeAfter",cache=()=>{},attach=async()=>{}',
   "./Timer": 'export const Clock="Timer",permission=async()=>false',
   "firebase/app": "export const initializeApp=null",
   "firebase/auth":
@@ -66,7 +66,11 @@ registerHooks({
         url: "data:text/javascript," + encodeURIComponent(mocks[specifier]),
         shortCircuit: true,
       };
-    if (["./Editor", "./ui"].includes(specifier))
+    if (
+      ["./Editor", "./ui", "./Community", "./CommunityMedia"].includes(
+        specifier,
+      )
+    )
       return next(specifier + ".tsx", context);
     return next(
       ["./model", "./session"].includes(specifier)
@@ -271,5 +275,68 @@ assert.equal(result.find((r) => r.kind === "task").body.status, "done");
 assert.equal(result.find((r) => r.kind === "test").body.outcome, "Mixed");
 assert.ok(result.some((r) => r.body.note === "Trim foot"));
 assert.ok(!result.some((r) => r.id === id));
+const settle = () =>
+  act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+await press("Share process");
+await settle();
+await input("Caption", "Three turns");
+await press("Preview");
+assert.equal(
+  bob.read("socialDraft", null).change.snapshot.caption,
+  "Three turns",
+);
+assert.equal(new Session("alice").read("socialDraft", null), null);
+await press("Confirm for member review");
+await settle();
+assert.equal(bob.read("socialDraft", null), null);
+const mine = await bob.request("/v1/community/query", "post", { view: "mine" });
+assert.equal(mine.items[0].state, "pending");
+assert.deepEqual(mine.items[0].snapshot, { caption: "Three turns" });
+await press("Explore");
+await settle();
+await press("@kiln_test");
+await settle();
+await press("Follow");
+await settle();
+await press("Following");
+await settle();
+await press("Save inspiration");
+await settle();
+await press("Saved");
+await settle();
+await press("Process · 0 comments");
+await settle();
+await press("Like · 0");
+await settle();
+await input("Comment", "How many layers?");
+await press("Send for review");
+await settle();
+const activity = await bob.request("/v1/community/query", "post", {
+  view: "mine",
+});
+assert.equal(activity.items[0].kind, "comment");
+assert.equal(activity.items[0].state, "pending");
+await press("Report");
+await press("privacy");
+await press("Submit report");
+await settle();
+await press("Block");
+await settle();
+assert.deepEqual(
+  (await bob.request("/v1/community/query", "post", { view: "saved" })).items,
+  [],
+);
+await press("Settings");
+await press("Community");
+await settle();
+await press("New post");
+await input("Caption", "Draft stays");
+await press("Today");
+await press("Community");
+await settle();
+assert.equal(
+  bob.read("socialDraft", null).change.snapshot.caption,
+  "Draft stays",
+);
 await act(async () => tree.unmount());
 db.close();

@@ -2,10 +2,377 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Clayday",
-    "version": "1.1.0"
+    "version": "1.2.0"
   },
   "components": {
     "schemas": {
+      "Snapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "caption": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "bio": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "technique": {
+            "type": "string"
+          },
+          "clay": {
+            "type": "string"
+          },
+          "glaze": {
+            "type": "string"
+          },
+          "cone": {
+            "type": "string"
+          },
+          "atmosphere": {
+            "type": "string"
+          },
+          "failures": {
+            "type": "string"
+          },
+          "lesson": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "step1": {
+            "type": "string"
+          },
+          "step2": {
+            "type": "string"
+          },
+          "step3": {
+            "type": "string"
+          },
+          "step4": {
+            "type": "string"
+          },
+          "step5": {
+            "type": "string"
+          },
+          "step6": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "Selection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "media"
+        ]
+      },
+      "SocialChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "terms",
+              "profile",
+              "post",
+              "edit",
+              "delete",
+              "withdraw",
+              "follow",
+              "unfollow",
+              "like",
+              "unlike",
+              "save",
+              "unsave",
+              "comment",
+              "report",
+              "block",
+              "unblock"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "terms": {
+            "type": "integer"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Selection"
+            }
+          },
+          "uploads": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "cover": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "op",
+          "action",
+          "rev"
+        ]
+      },
+      "Discovery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "explore",
+              "following",
+              "saved",
+              "makers",
+              "profile",
+              "detail",
+              "posts",
+              "comments",
+              "mine",
+              "export",
+              "blocked"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "before": {
+            "type": "string"
+          },
+          "filter": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "search": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "view"
+        ]
+      },
+      "Publication": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "author": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "authorRev": {
+            "type": "integer"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "profile",
+              "post",
+              "comment"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "live",
+              "hidden",
+              "withdrawn"
+            ]
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "video": {
+                  "type": "boolean"
+                },
+                "step": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "video",
+                "step"
+              ]
+            }
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "following": {
+            "type": "boolean"
+          },
+          "saved": {
+            "type": "boolean"
+          },
+          "liked": {
+            "type": "boolean"
+          },
+          "followers": {
+            "type": "integer"
+          },
+          "follows": {
+            "type": "integer"
+          },
+          "likes": {
+            "type": "integer"
+          },
+          "comments": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "author",
+          "authorRev",
+          "handle",
+          "kind",
+          "state",
+          "cursor",
+          "rev",
+          "snapshot",
+          "media",
+          "mine",
+          "following",
+          "saved",
+          "liked",
+          "followers",
+          "follows",
+          "likes",
+          "comments"
+        ]
+      },
+      "Community": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Publication"
+            }
+          },
+          "self": {
+            "$ref": "#/components/schemas/Publication"
+          },
+          "schema": {
+            "type": "integer"
+          },
+          "terms": {
+            "type": "integer"
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "action": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "action"
+              ]
+            }
+          },
+          "open": {
+            "type": "boolean"
+          },
+          "posting": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "schema",
+          "terms",
+          "open",
+          "posting"
+        ]
+      },
       "Body": {
         "type": "object",
         "additionalProperties": false,
@@ -399,6 +766,235 @@
     }
   ],
   "paths": {
+    "/v1/community/query": {
+      "post": {
+        "operationId": "browse",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Discovery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Community"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/community/change": {
+      "post": {
+        "operationId": "participate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/community/stage": {
+      "post": {
+        "operationId": "stage",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Clayday-id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "video/mp4": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/community/media": {
+      "get": {
+        "operationId": "communityMedia",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Clayday-id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Clayday-thumb",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/community/card": {
+      "get": {
+        "operationId": "progressCard",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Clayday-id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me": {
       "get": {
         "operationId": "me",

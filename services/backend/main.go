@@ -56,13 +56,14 @@ func must(k string) string {
 }
 
 type server struct {
-	ingress       *rate.Limiter
-	db            *pgxpool.Pool
-	local, worker bool
-	auth          *auth.Client
-	files         storage
-	slots         chan struct{}
-	now           func() time.Time
+	ingress        *rate.Limiter
+	db             *pgxpool.Pool
+	local, worker  bool
+	auth           *auth.Client
+	removeIdentity func(context.Context, string) error
+	files          storage
+	slots          chan struct{}
+	now            func() time.Time
 }
 type request struct {
 	*server
@@ -138,13 +139,17 @@ func (q *request) identify() {
 		q.exec("select pg_advisory_xact_lock(401)")
 		e = find()
 		if errors.Is(e, pgx.ErrNoRows) {
-			if env("ADMISSION") != "on" {
+			open := env("ADMISSION") == "verified" && env("APPROVE_SIGNUP") == "bounded-50"
+			if !open && env("ADMISSION") != "on" {
 				fail(403, "Beta admission paused")
 			}
 			var ok bool
-			check(q.row("select count(*)<50 and ($1 or exists(select from invite where email=$2)) from account", q.local, email).Scan(&ok))
+			check(q.row("select count(*)<50 and ($1 or exists(select from invite where email=$2)) from account", q.local || open, email).Scan(&ok))
 			if !ok {
 				fail(403, "Private beta. Contact support for access.")
+			}
+			if open {
+				q.count("signup", 5)
 			}
 			q.exec("delete from invite where email=$1", email)
 			e = q.row("insert into account(subject) values($1) returning id,state", uid).Scan(&q.owner, &state)
@@ -155,7 +160,16 @@ func (q *request) identify() {
 	}
 	check(e)
 	if q.r.Method != "DELETE" || q.r.URL.Path != "/v1/me" {
-		q.count(q.owner+":requests", 4000)
+		if strings.HasPrefix(q.r.URL.Path, "/v1/community/") {
+			if q.r.URL.Path == "/v1/community/change" {
+				q.count(q.owner+":socialAttempts", 700)
+			} else {
+				q.count("communityAttempts", 50000)
+				q.count(q.owner+":community", 1000)
+			}
+		} else {
+			q.count(q.owner+":requests", 4000)
+		}
 	}
 	q.commit()
 	if q.r.Method == "DELETE" && q.r.URL.Path == "/v1/me" {
@@ -163,7 +177,9 @@ func (q *request) identify() {
 			fail(401, "Reauthenticate first")
 		}
 		q.begin()
-		q.lock()
+		q.socialLock()
+		q.exec("insert into handle_hold(digest) select sha256(convert_to(handle,'UTF8')) from publication where owner=$1 and kind='profile' on conflict do nothing", q.owner)
+		q.exec("delete from publication where owner=$1", q.owner)
 		q.exec("update account set state='deleting' where id=$1", q.owner)
 		q.exec("delete from device where owner=$1", q.owner)
 		q.exec("update asset set status='trash',cleanup=now() where owner=$1", q.owner)
@@ -217,6 +233,15 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			result = q.me()
 		case "GET /v1/records", "GET /v1/export":
 			result = q.list()
+		case "POST /v1/community/query":
+			result = q.browse()
+		case "POST /v1/community/change":
+			q.socialChange()
+		case "GET /v1/community/media", "GET /v1/community/card":
+			q.communityMedia()
+			return
+		case "POST /v1/community/stage":
+			q.upload()
 		case "POST /v1/change":
 			q.change()
 		case "POST /v1/media":
@@ -280,12 +305,19 @@ func main() {
 	defer stop()
 	mode := must("MODE")
 	role := must("ROLE")
-	if mode != "local" && mode != "staging" && mode != "production" || role != "api" && role != "worker" {
+	if mode != "local" && mode != "staging" && mode != "production" || role != "api" && role != "worker" && role != "review" {
 		panic("invalid mode")
 	}
 	s := &server{ingress: rate.NewLimiter(35, 70), local: mode == "local", worker: role == "worker", slots: make(chan struct{}, 1), now: time.Now}
 	var e error
 	cfg := config(s.local, must("DATABASE_URL"))
+	if role == "review" {
+		if !review(s.local, cfg) {
+			slog.Error("Review command denied or failed")
+			os.Exit(1)
+		}
+		return
+	}
 	if !s.local {
 		validateRuntime(cfg, mode, role)
 	}
@@ -297,8 +329,8 @@ func main() {
 		addr = "127.0.0.1" + addr
 		s.files = disk(must("OBJECT_DIR"))
 	} else {
-		for _, key := range []string{"ADMISSION", "UPLOAD", "CLIPS", "WEATHER"} {
-			if !one(must(key), "on|off") {
+		for _, key := range []string{"ADMISSION", "UPLOAD", "CLIPS", "WEATHER", "COMMUNITY", "SOCIAL_WRITE", "PUBLISH", "MODERATION", "SOCIAL_CLIPS"} {
+			if !one(must(key), "on|off") && !(key == "ADMISSION" && env(key) == "verified" && env("APPROVE_SIGNUP") == "bounded-50") {
 				panic("invalid switch")
 			}
 		}
@@ -306,6 +338,7 @@ func main() {
 		check(e)
 		s.auth, e = app.Auth(ctx)
 		check(e)
+		s.removeIdentity = s.auth.DeleteUser
 		s.files = bucket()
 		if env("WEATHER") == "on" {
 			must("WEATHER_KEY")

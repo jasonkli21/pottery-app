@@ -72,6 +72,14 @@ function Gate() {
         Keep your process, studio checks and glaze tests together. Only you can
         see your journal.
       </P>
+      {process.env.EXPO_PUBLIC_POLICY && (
+        <B
+          title="Privacy and community guidelines"
+          on={() =>
+            Linking.openURL(process.env.EXPO_PUBLIC_POLICY!).catch(support)
+          }
+        />
+      )}
       {demo ? (
         <Card>
           <H>Local studio</H>
@@ -110,6 +118,10 @@ function Gate() {
         </Card>
       ) : (
         <Card>
+          <P>
+            Creating a login does not reserve a studio. Verify your email first.
+            Access may require an invitation and space is limited.
+          </P>
           <Field label="Email" v={email} set={setEmail} />
           <Field label="Password" secret v={password} set={setPassword} />
           <B
@@ -124,7 +136,7 @@ function Gate() {
           />
           <B
             disabled={busy}
-            title="Create invited account"
+            title="Create account"
             on={() =>
               run(async () => {
                 const u = await createUserWithEmailAndPassword(

@@ -11,16 +11,40 @@ pg_ctl -D "$dir/db" -l "$dir/log" -o "-k $dir -h 127.0.0.1 -p 55438" start
 trap '[[ -z ${api:-} ]] || kill "$api" || true; [[ -z ${worker:-} ]] || kill "$worker" || true; pg_ctl -D "$dir/db" stop; rm -rf "$dir"' EXIT
 export PGHOST="$dir" PGPORT=55438 PGUSER=postgres
 createdb clayday
-psql -Xv ON_ERROR_STOP=1 -d clayday -f migrations/001.sql -f migrations/002.sql >/dev/null
+psql -Xv ON_ERROR_STOP=1 -d clayday -f migrations/001.sql -f migrations/002.sql -f migrations/003.sql >/dev/null
 go build -o "$dir/app" .
 export MODE=local OBJECT_DIR="$dir" ADMISSION=on UPLOAD=on WEATHER=on CLIPS=on
+export COMMUNITY=on SOCIAL_WRITE=on PUBLISH=on SOCIAL_CLIPS=off MODERATION=on
 export DATABASE_URL="postgresql://postgres:$(cat "$dir/pass")@127.0.0.1:55438/clayday?sslmode=disable"
 ROLE=api PORT=58080 "$dir/app" & api=$!
 ROLE=worker PORT=58081 "$dir/app" & worker=$!
-sleep 1
+for attempt in {1..100}; do
+  if curl -fs -o /dev/null http://127.0.0.1:58080/health && curl -fs -o /dev/null http://127.0.0.1:58081/health; then break; fi
+  sleep .2
+done
 kill -0 "$api"; kill -0 "$worker"
 curl -fsS http://127.0.0.1:58080/health
 curl -fsS -H 'Authorization: Bearer alice' http://127.0.0.1:58080/v1/me
 curl -fsS -H 'Authorization: Bearer alice' -H 'Content-Type: application/json' -d '{"kind":"piece","id":"fe68f24a-acc5-4523-844c-167c0532990e","op":"fe68f24a-acc5-4523-844c-167c0532990e","body":{"title":"Vessel","stage":"Forming"},"rev":0}' http://127.0.0.1:58080/v1/change
 curl -fsS -X POST http://127.0.0.1:58081/tick
 test "$(psql -XAt clayday -c 'select count(*) from record')" = 2
+# Exercise the non-network operator binary and idempotent review.
+export REVIEW_DIR="$dir/evidence"
+mkdir -m 700 "$REVIEW_DIR"
+url=http://127.0.0.1:58080/v1
+for user in alice bob; do
+  curl -fsS -o /dev/null -H "Authorization: Bearer $user" "$url/me"
+  curl -fsS -o /dev/null -H "Authorization: Bearer $user" -d '{"action":"terms","terms":1,"op":"81000000-0000-0000-0000-000000000001","rev":0}' "$url/community/change"
+done
+claim() {
+  curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" -d '{"action":"profile","handle":"Demo","op":"81000000-0000-0000-0000-000000000002","rev":0,"snapshot":{}}' "$url/community/change" >"$dir/$1"
+}
+claim alice & first=$!
+claim bob & second=$!
+wait "$first"; wait "$second"
+[[ $(cat "$dir/alice" "$dir/bob") =~ ^(200409|409200)$ ]]
+echo '{"action":"queue"}' | ROLE=review "$dir/app"
+node -e 'const p=require(process.env.REVIEW_DIR+"/queue.json"); if(p.length!==1||p[0].handle!=="demo") process.exit(1);console.log(JSON.stringify({action:"approve",reason:"checked",id:p[0].id,rev:p[0].rev,op:"81000000-0000-0000-0000-000000000003"}))' >"$dir/decision"
+ROLE=review "$dir/app" <"$dir/decision"
+ROLE=review "$dir/app" <"$dir/decision"
+test "$(psql -XAt clayday -c 'select count(*) from review_log')" = 1

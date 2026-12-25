@@ -4,6 +4,86 @@
  */
 
 export interface paths {
+    "/v1/community/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["browse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/community/change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["participate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/community/stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["stage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/community/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["communityMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/community/card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["progressCard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -122,6 +202,101 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Snapshot: {
+            caption?: string;
+            name?: string;
+            bio?: string;
+            type?: string;
+            technique?: string;
+            clay?: string;
+            glaze?: string;
+            cone?: string;
+            atmosphere?: string;
+            failures?: string;
+            lesson?: string;
+            outcome?: string;
+            step1?: string;
+            step2?: string;
+            step3?: string;
+            step4?: string;
+            step5?: string;
+            step6?: string;
+        };
+        Selection: {
+            /** Format: uuid */
+            id: string;
+            rev: number;
+            media: string[];
+        };
+        SocialChange: {
+            /** Format: uuid */
+            op: string;
+            /** @enum {string} */
+            action: "terms" | "profile" | "post" | "edit" | "delete" | "withdraw" | "follow" | "unfollow" | "like" | "unlike" | "save" | "unsave" | "comment" | "report" | "block" | "unblock";
+            /** Format: uuid */
+            id?: string;
+            rev: number;
+            terms?: number;
+            handle?: string;
+            reason?: string;
+            snapshot?: components["schemas"]["Snapshot"];
+            sources?: components["schemas"]["Selection"][];
+            uploads?: string[];
+            /** Format: uuid */
+            cover?: string;
+        };
+        Discovery: {
+            /** @enum {string} */
+            view: "explore" | "following" | "saved" | "makers" | "profile" | "detail" | "posts" | "comments" | "mine" | "export" | "blocked";
+            /** Format: uuid */
+            id?: string;
+            before?: string;
+            filter?: string;
+            value?: string;
+            search?: string;
+        };
+        Publication: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            author: string;
+            authorRev: number;
+            handle: string;
+            /** @enum {string} */
+            kind: "profile" | "post" | "comment";
+            /** @enum {string} */
+            state: "pending" | "live" | "hidden" | "withdrawn";
+            cursor: string;
+            rev: number;
+            snapshot: components["schemas"]["Snapshot"];
+            media: {
+                /** Format: uuid */
+                id: string;
+                video: boolean;
+                step: number;
+            }[];
+            mine: boolean;
+            following: boolean;
+            saved: boolean;
+            liked: boolean;
+            followers: number;
+            follows: number;
+            likes: number;
+            comments: number;
+        };
+        Community: {
+            items: components["schemas"]["Publication"][];
+            self?: components["schemas"]["Publication"];
+            schema: number;
+            terms: number;
+            edges?: {
+                /** Format: uuid */
+                id: string;
+                action: string;
+            }[];
+            open: boolean;
+            posting: boolean;
+        };
         /** @description Allowlisted fields. Each value is limited to 2048 UTF-8 bytes, with 10000 encoded bytes total. Non-profile and non-entry titles are required and limited to 200 bytes. Units are Metric or US. Boolean preferences use yes or no. */
         Body: {
             title?: string;
@@ -230,6 +405,173 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    browse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Discovery"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Community"];
+                };
+            };
+            /** @description 401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    participate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SocialChange"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description 401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    stage: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Clayday-id": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/jpeg": string;
+                "video/mp4": string;
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description 401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    communityMedia: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Clayday-id": string;
+                "X-Clayday-thumb"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "video/mp4": string;
+                };
+            };
+            /** @description 401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    progressCard: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Clayday-id": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "video/mp4": string;
+                };
+            };
+            /** @description 401 sign in, 403 access, 404 absent, 409 conflict, 413 size, 422 validation, 429 quota, 503 retry, 507 storage */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     me: {
         parameters: {
             query?: never;

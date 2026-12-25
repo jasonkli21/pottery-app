@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS
 export DATABASE_URL=postgresql://clayday:local-only@127.0.0.1:55439/clayday?sslmode=disable
-export MODE=local OBJECT_DIR="$PWD/.local/objects" ADMISSION=on UPLOAD=on CLIPS=on WEATHER=on
+export MODE=local OBJECT_DIR="$PWD/.local/objects" ADMISSION=on UPLOAD=on CLIPS=on WEATHER=on COMMUNITY=on SOCIAL_WRITE=on PUBLISH=on SOCIAL_CLIPS=on MODERATION=on
 mkdir -p -m 700 "$OBJECT_DIR"
 case "$1" in
 migrate)
@@ -13,7 +13,13 @@ migrate)
   if [ "$(psql "$DATABASE_URL" -XAtc 'select max(version) from schema_version')" = 1 ]; then
     psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 -f services/backend/migrations/002.sql
   fi
-  test "$(psql "$DATABASE_URL" -XAtc 'select max(version) from schema_version')" = 2;;
+  if [ "$(psql "$DATABASE_URL" -XAtc "select max(version) from schema_version")" = 2 ]; then
+    psql "$DATABASE_URL" -Xv ON_ERROR_STOP=1 -f services/backend/migrations/003.sql
+  fi
+  test "$(psql "$DATABASE_URL" -XAtc "select max(version) from schema_version")" = 3;;
+review)
+  cd services/backend
+  ROLE=review go run .;;
 dev)
   cd services/backend
   go build -o ../../.local/clayday .
@@ -24,6 +30,18 @@ dev)
     curl --silent --show-error -fX POST http://127.0.0.1:8081/tick || true
     sleep 30
   done;;
+community-seed)
+  # Static synthetic text only. Leave every submission in the real review queue.
+  url=http://127.0.0.1:8080/v1
+  post_demo() {
+    curl -fsS -o /dev/null -H 'Authorization: Bearer alice' -H 'Content-Type: application/json' "$url/community/change" --data "$1"
+  }
+  curl -fsS -o /dev/null -H 'Authorization: Bearer alice' "$url/me"
+  post_demo '{"op":"8c0bde44-a065-4617-8000-000000000001","action":"terms","terms":1,"rev":0}'
+  post_demo '{"op":"8c0bde44-a065-4617-8000-000000000002","action":"profile","handle":"demo_wheel","rev":0,"snapshot":{"name":"Practice studio","bio":"Synthetic demo · learning to throw bowls"}}'
+  if [ "$(psql "$DATABASE_URL" -XAtc "select count(*) from publication where handle='demo_wheel' and state='live'")" = 1 ]; then
+    post_demo '{"op":"8c0bde44-a065-4617-8000-000000000003","action":"post","rev":0,"snapshot":{"caption":"Demo · Leaving a little more clay for the foot","technique":"Wheel","type":"Bowl","outcome":"Mixed","step1":"Threw two bowls with the same weight of clay.","step2":"Trimmed a wider foot on the second.","lesson":"I prefer the balance of the wider foot."}}'
+  fi;;
 seed)
   url=http://127.0.0.1:8080/v1
   curl -fsS -H 'Authorization: Bearer alice' "$url/me"

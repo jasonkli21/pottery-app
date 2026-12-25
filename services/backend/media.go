@@ -144,13 +144,17 @@ func (q *request) upload() {
 		fail(503, "Uploads paused")
 	}
 	id, target := q.r.Header.Get("X-Clayday-id"), q.r.Header.Get("X-Clayday-target")
-	require(uuid.MatchString(id) && uuid.MatchString(target))
+	staged := q.r.URL.Path == "/v1/community/stage"
+	require(uuid.MatchString(id) && ((!staged && uuid.MatchString(target)) || (staged && target == "")))
+	if staged && !posting() {
+		paused()
+	}
 	video := q.r.Header.Get("Content-Type") == "video/mp4"
 	require(video || q.r.Header.Get("Content-Type") == "image/jpeg")
 	limit := 5000000
 	if video {
 		limit = 25000000
-		if env("CLIPS") != "on" {
+		if env("CLIPS") != "on" || staged && env("SOCIAL_CLIPS") != "on" {
 			fail(503, "Video paused")
 		}
 	}
@@ -174,10 +178,13 @@ func (q *request) upload() {
 	hash := sha256.Sum256(raw)
 	q.begin()
 	q.lock()
+	if staged {
+		check(q.row("select id from account where id=$1 and terms=1 and not suspended", q.owner).Scan(new(string)))
+	}
 	var key, status string
 	var prior []byte
 	var same bool
-	e = q.row("select object_id,status,digest,coalesce(target=$3,false) and video=$4 from asset where owner=$1 and id=$2", q.owner, id, target, video).Scan(&key, &status, &prior, &same)
+	e = q.row("select object_id,status,digest,coalesce(target::text,'')=$3 and video=$4 and staged=$5 from asset where owner=$1 and id=$2", q.owner, id, target, video, staged).Scan(&key, &status, &prior, &same)
 	if e == nil {
 		if !same || !bytes.Equal(hash[:], prior) || status == "trash" {
 			fail(409, "Attachment changed or removed")
@@ -188,15 +195,23 @@ func (q *request) upload() {
 		}
 	} else if e == pgx.ErrNoRows {
 		q.available(id, true)
-		check(q.row("select id from record where owner=$1 and id=$2 and kind in ('entry','test','piece')", q.owner, target).Scan(new(string)))
+		if !staged {
+			check(q.row("select id from record where owner=$1 and id=$2 and kind in ('entry','test','piece')", q.owner, target).Scan(new(string)))
+		}
 		q.count(q.owner+":upload", 20)
 		q.exec("select pg_advisory_xact_lock(402)")
 		var ok bool
-		check(q.row("select coalesce(sum(bytes),0)+$2::bigint<=8000000000 and coalesce(sum(bytes) filter(where owner=$1),0)+$2::bigint<=100000000 and count(*) filter(where owner=$1 and target=$3)<12 and count(*) filter(where owner=$1)<500 from asset", q.owner, limit+300000, target).Scan(&ok))
+		check(q.row("select coalesce(sum(bytes),0)+$2::bigint<=8000000000 and coalesce(sum(bytes) filter(where owner=$1),0)+$2::bigint<=100000000 and count(*) filter(where owner=$1 and (target::text=$3 or ($3='' and staged and cleanup is not null)))<12 and count(*) filter(where owner=$1)<500 from asset", q.owner, limit+300000, target).Scan(&ok))
 		if !ok {
 			fail(507, "Storage or attachment limit. Remove older media or wait for cleanup.")
 		}
-		check(q.row("insert into asset(owner,id,target,digest,bytes,video) values($1,$2,$3,$4,$5,$6) returning object_id", q.owner, id, target, hash[:], limit+300000, video).Scan(&key))
+		if staged {
+			check(q.row("select coalesce(sum(bytes),0)+$2::bigint<=40000000 from asset where owner=$1 and staged", q.owner, limit+300000).Scan(&ok))
+			if !ok {
+				fail(507, "Community storage limit reached")
+			}
+		}
+		check(q.row("insert into asset(owner,id,target,digest,bytes,video,staged) values($1,$2,nullif($3,'')::uuid,$4,$5,$6,$7) returning object_id", q.owner, id, target, hash[:], limit+300000, video, staged).Scan(&key))
 	} else {
 		check(e)
 	}
@@ -231,7 +246,7 @@ func (q *request) upload() {
 	check(q.files.put(q, key, data))
 	check(q.files.put(q, key+".jpg", thumb))
 	mainHash, posterHash := sha256.Sum256(data), sha256.Sum256(thumb)
-	q.exec("update asset set status='ready',bytes=$3,cleanup=null,content_hash=$4,poster_hash=$5 where owner=$1 and id=$2 and object_id=$6", q.owner, id, len(data)+len(thumb), mainHash[:], posterHash[:], key)
+	q.exec("update asset set status='ready',bytes=$3,cleanup=case when staged then now()+interval '24 hours' end,content_hash=$4,poster_hash=$5 where owner=$1 and id=$2 and object_id=$6", q.owner, id, len(data)+len(thumb), mainHash[:], posterHash[:], key)
 	q.commit()
 }
 func (q *request) download() {
@@ -243,7 +258,39 @@ func (q *request) download() {
 	var mainHash, posterHash []byte
 	q.begin()
 	q.activeRead()
-	check(q.row("select object_id,video,bytes,content_hash,poster_hash from asset where owner=$1 and id=$2 and status='ready'", q.owner, id).Scan(&k, &v, &size, &mainHash, &posterHash))
+	check(q.row("select object_id,video,bytes,content_hash,poster_hash from asset where owner=$1 and id=$2 and target is not null and status='ready'", q.owner, id).Scan(&k, &v, &size, &mainHash, &posterHash))
+	q.serveVariant(k, v, size, mainHash, posterHash, false, "")
+}
+func (q *request) communityMedia() {
+	id := q.r.Header.Get("X-Clayday-id")
+	require(uuid.MatchString(id))
+	q.begin()
+	q.activeRead()
+	var k, handle string
+	var video, own, live bool
+	var size int
+	var mainHash, posterHash []byte
+	check(q.row(`select s.object_id,s.video,s.bytes,s.content_hash,s.poster_hash,m.handle,p.owner=$1,visible_to($1,p)
+ from pin f join asset s on (s.owner,s.id)=(f.owner,f.source)
+ join publication p on (p.owner,p.id)=(f.owner,f.pub)
+ join publication m on m.owner=p.owner and m.kind='profile'
+ where f.id=$2 and s.status='ready' and (p.owner=$1 or visible_to($1,p))`, q.owner, id).Scan(&k, &video, &size, &mainHash, &posterHash, &handle, &own, &live))
+	card := q.r.URL.Path == "/v1/community/card"
+	if !own || card {
+		if !socialOpen() || video && env("SOCIAL_CLIPS") != "on" {
+			paused()
+		}
+		q.participant(false)
+	}
+	if card {
+		require(own && live && !video && q.r.Header.Get("X-Clayday-thumb") == "")
+	} else {
+		handle = ""
+	}
+	require(len(mainHash) == 32 && len(posterHash) == 32)
+	q.serveVariant(k, video, size, mainHash, posterHash, true, handle)
+}
+func (q *request) serveVariant(k string, v bool, size int, mainHash, posterHash []byte, social bool, handle string) {
 	limit := min(size, 5000000)
 	if v {
 		limit = min(size, 25000000)
@@ -256,6 +303,11 @@ func (q *request) download() {
 	}
 	// Charge before calling storage, including retries, ranges and failed reads.
 	kb := (limit + 999) / 1000
+	if social {
+		q.count("socialReads", 5000)
+		q.charge("socialKB", kb, 1000000)
+		q.charge(q.owner+":socialKB", kb, 100000)
+	}
 	q.charge(q.owner+":downloadKB", kb, 300000)
 	q.charge("downloadKB", kb, 5000000)
 	q.commit()
@@ -271,6 +323,15 @@ func (q *request) download() {
 	hash := sha256.Sum256(b)
 	if len(b) == 0 || len(b) > limit || (mainHash != nil && !bytes.Equal(hash[:], mainHash)) {
 		fail(503, "Storage error")
+	}
+	if handle != "" {
+		select {
+		case q.slots <- struct{}{}:
+			defer func() { <-q.slots }()
+		default:
+			fail(503, "Media busy")
+		}
+		b = progressCard(b, handle)
 	}
 	mime := "image/jpeg"
 	if v {
