@@ -182,6 +182,12 @@ export class Session {
       JSON.stringify(v),
     );
   }
+  swapSocialDraft(next: Draft | null, parked: Draft | null) {
+    db.withTransactionSync(() => {
+      this.write("socialDraft", next);
+      this.write("parked", parked);
+    });
+  }
   guard() {
     if (this.stop.signal.aborted) throw new Fault(401, "Signed out");
   }

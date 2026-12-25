@@ -180,7 +180,7 @@ func (q *request) clean() bool {
 		err := q.files.remove(ctx, k)
 		cancel()
 		if err != nil {
-			q.exec("update asset set cleanup=now()+interval '10 minutes' where object_id=$1 and owner=$2", key, owner)
+			q.exec("update asset set status='trash',cleanup=now()+interval '10 minutes' where object_id=$1 and owner=$2", key, owner)
 			slog.Warn("cleanup retry")
 			return true
 		}

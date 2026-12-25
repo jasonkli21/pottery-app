@@ -168,6 +168,11 @@ func (q *request) upload() {
 		fail(503, "Media busy")
 	}
 	q.begin()
+	if staged {
+		check(q.row("select id from account where id=$1 and state='active' and terms=1 and not suspended", q.owner).Scan(new(string)))
+		q.count(q.owner+":stageAttempts", 20)
+		q.count("stageAttempts", 300)
+	}
 	q.count(q.owner+":ingress", 60)
 	q.count("ingress", 1000)
 	q.commit()
@@ -198,6 +203,9 @@ func (q *request) upload() {
 		if !staged {
 			check(q.row("select id from record where owner=$1 and id=$2 and kind in ('entry','test','piece')", q.owner, target).Scan(new(string)))
 		}
+		if staged {
+			q.count(q.owner+":stage", 10)
+		}
 		q.count(q.owner+":upload", 20)
 		q.exec("select pg_advisory_xact_lock(402)")
 		var ok bool
@@ -218,7 +226,7 @@ func (q *request) upload() {
 	q.commit()
 	q.begin()
 	q.lock()
-	check(q.row("select status from asset where owner=$1 and id=$2 and object_id=$3 and (status='ready' or (status='pending' and created>now()-interval '15 minutes')) for update", q.owner, id, key).Scan(&status))
+	check(q.row("select status from asset where owner=$1 and id=$2 and object_id=$3 and (status='ready' or (status='pending' and created>clock_timestamp()-interval '15 minutes')) for update", q.owner, id, key).Scan(&status))
 	if status == "ready" {
 		q.commit()
 		return
@@ -246,7 +254,7 @@ func (q *request) upload() {
 	check(q.files.put(q, key, data))
 	check(q.files.put(q, key+".jpg", thumb))
 	mainHash, posterHash := sha256.Sum256(data), sha256.Sum256(thumb)
-	q.exec("update asset set status='ready',bytes=$3,cleanup=case when staged then now()+interval '24 hours' end,content_hash=$4,poster_hash=$5 where owner=$1 and id=$2 and object_id=$6", q.owner, id, len(data)+len(thumb), mainHash[:], posterHash[:], key)
+	check(q.row("update asset set status='ready',bytes=$3,cleanup=case when staged then now()+interval '24 hours' end,content_hash=$4,poster_hash=$5 where owner=$1 and id=$2 and object_id=$6 and created>clock_timestamp()-interval '15 minutes' returning id", q.owner, id, len(data)+len(thumb), mainHash[:], posterHash[:], key).Scan(new(string)))
 	q.commit()
 }
 func (q *request) download() {
@@ -295,6 +303,7 @@ func (q *request) serveVariant(k string, v bool, size int, mainHash, posterHash 
 	if v {
 		limit = min(size, 25000000)
 	}
+	require(one(q.r.Header.Get("X-Clayday-thumb"), "0|1") || q.r.Header.Get("X-Clayday-thumb") == "")
 	if q.r.Header.Get("X-Clayday-thumb") == "1" {
 		k += ".jpg"
 		v = false
@@ -303,6 +312,10 @@ func (q *request) serveVariant(k string, v bool, size int, mainHash, posterHash 
 	}
 	// Charge before calling storage, including retries, ranges and failed reads.
 	kb := (limit + 999) / 1000
+	if handle != "" {
+		// Re-encoding a tiny source as a branded card can expand it.
+		kb = max(kb, 5000)
+	}
 	if social {
 		q.count("socialReads", 5000)
 		q.charge("socialKB", kb, 1000000)
@@ -332,6 +345,7 @@ func (q *request) serveVariant(k string, v bool, size int, mainHash, posterHash 
 			fail(503, "Media busy")
 		}
 		b = progressCard(b, handle)
+		require(len(b) <= 5000000)
 	}
 	mime := "image/jpeg"
 	if v {

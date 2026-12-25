@@ -11,7 +11,7 @@ pg_ctl -D "$dir/db" -l "$dir/log" -o "-k $dir -h 127.0.0.1 -p 55438" start
 trap '[[ -z ${api:-} ]] || kill "$api" || true; [[ -z ${worker:-} ]] || kill "$worker" || true; pg_ctl -D "$dir/db" stop; rm -rf "$dir"' EXIT
 export PGHOST="$dir" PGPORT=55438 PGUSER=postgres
 createdb clayday
-psql -Xv ON_ERROR_STOP=1 -d clayday -f migrations/001.sql -f migrations/002.sql -f migrations/003.sql >/dev/null
+psql -Xv ON_ERROR_STOP=1 -d clayday -f migrations/001.sql -f migrations/002.sql -f migrations/003.sql -f migrations/004.sql >/dev/null
 go build -o "$dir/app" .
 export MODE=local OBJECT_DIR="$dir" ADMISSION=on UPLOAD=on WEATHER=on CLIPS=on
 export COMMUNITY=on SOCIAL_WRITE=on PUBLISH=on SOCIAL_CLIPS=off MODERATION=on
@@ -32,12 +32,14 @@ test "$(psql -XAt clayday -c 'select count(*) from record')" = 2
 export REVIEW_DIR="$dir/evidence"
 mkdir -m 700 "$REVIEW_DIR"
 url=http://127.0.0.1:58080/v1
+ffmpeg -v error -f lavfi -i color=red:size=160x120 -frames:v 1 -threads 1 "$dir/avatar.jpg"
 for user in alice bob; do
   curl -fsS -o /dev/null -H "Authorization: Bearer $user" "$url/me"
   curl -fsS -o /dev/null -H "Authorization: Bearer $user" -d '{"action":"terms","terms":1,"op":"81000000-0000-0000-0000-000000000001","rev":0}' "$url/community/change"
+  curl -fsS -o /dev/null -H "Authorization: Bearer $user" -H 'Content-Type: image/jpeg' -H 'X-Clayday-id: 81000000-0000-0000-0000-000000000004' --data-binary "@$dir/avatar.jpg" "$url/community/stage"
 done
 claim() {
-  curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" -d '{"action":"profile","handle":"Demo","op":"81000000-0000-0000-0000-000000000002","rev":0,"snapshot":{}}' "$url/community/change" >"$dir/$1"
+  curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" -d '{"action":"profile","handle":"Demo","op":"81000000-0000-0000-0000-000000000002","rev":0,"uploads":["81000000-0000-0000-0000-000000000004"],"snapshot":{}}' "$url/community/change" >"$dir/$1"
 }
 claim alice & first=$!
 claim bob & second=$!
@@ -45,6 +47,8 @@ wait "$first"; wait "$second"
 [[ $(cat "$dir/alice" "$dir/bob") =~ ^(200409|409200)$ ]]
 echo '{"action":"queue"}' | ROLE=review "$dir/app"
 node -e 'const p=require(process.env.REVIEW_DIR+"/queue.json"); if(p.length!==1||p[0].handle!=="demo") process.exit(1);console.log(JSON.stringify({action:"approve",reason:"checked",id:p[0].id,rev:p[0].rev,op:"81000000-0000-0000-0000-000000000003"}))' >"$dir/decision"
+node -e 'const p=require(process.env.REVIEW_DIR+"/queue.json"); console.log(JSON.stringify({action:"file",id:p[0].media[0].id}))' | ROLE=review "$dir/app"
+test -s "$REVIEW_DIR/preview.jpg"; test -s "$REVIEW_DIR/poster.jpg"
 ROLE=review "$dir/app" <"$dir/decision"
 ROLE=review "$dir/app" <"$dir/decision"
 test "$(psql -XAt clayday -c 'select count(*) from review_log')" = 1

@@ -251,7 +251,8 @@ export interface components {
             /** Format: uuid */
             id?: string;
             before?: string;
-            filter?: string;
+            /** @enum {string} */
+            filter?: "type" | "technique" | "clay" | "glaze" | "cone" | "outcome";
             value?: string;
             search?: string;
         };
@@ -296,6 +297,7 @@ export interface components {
             }[];
             open: boolean;
             posting: boolean;
+            clips: boolean;
         };
         /** @description Allowlisted fields. Each value is limited to 2048 UTF-8 bytes, with 10000 encoded bytes total. Non-profile and non-entry titles are required and limited to 200 bytes. Units are Metric or US. Boolean preferences use yes or no. */
         Body: {
@@ -512,7 +514,7 @@ export interface operations {
             query?: never;
             header: {
                 "X-Clayday-id": string;
-                "X-Clayday-thumb"?: string;
+                "X-Clayday-thumb"?: "0" | "1";
             };
             path?: never;
             cookie?: never;
@@ -792,7 +794,7 @@ export interface operations {
             query?: never;
             header: {
                 "X-Clayday-id": string;
-                "X-Clayday-thumb"?: string;
+                "X-Clayday-thumb"?: "0" | "1";
             };
             path?: never;
             cookie?: never;

@@ -17,6 +17,9 @@ function config(env) {
 test("beta rejects missing or mixed credentials and uses a separate app sandbox", () => {
   const staging = {
     EAS_BUILD_PROFILE: "beta",
+    EXPO_PUBLIC_ENV: "staging",
+    EXPO_PUBLIC_LOCAL: "no",
+    EXPO_PUBLIC_POLICY: "https://policy.invalid",
     EXPO_PUBLIC_FIREBASE_PROJECT: "fixture-staging",
     EXPO_PUBLIC_API: "https://staging.invalid",
     EXPO_PUBLIC_FIREBASE_KEY: "fixture",
@@ -26,11 +29,17 @@ test("beta rejects missing or mixed credentials and uses a separate app sandbox"
   };
   for (const override of [
     { EXPO_PUBLIC_LOCAL: "yes" },
+    { EXPO_PUBLIC_POLICY: "http://policy.invalid" },
+    { EAS_BUILD_PROFILE: "unknown" },
     { EXPO_PUBLIC_FIREBASE_PROJECT: "production" },
     { EAS_BUILD_PLATFORM: "android" },
     { EXPO_PUBLIC_API: "http://localhost" },
   ])
     assert.notEqual(config({ ...staging, ...override }).status, 0);
+  assert.equal(
+    JSON.parse(config({}).stdout).ios.bundleIdentifier,
+    "studio.clayday.app.preview",
+  );
   const app = JSON.parse(config(staging).stdout);
   assert.equal(app.ios.bundleIdentifier, "studio.clayday.app.staging");
   assert.equal(app.android.package, app.ios.bundleIdentifier);

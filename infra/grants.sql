@@ -1,6 +1,8 @@
 -- Execute once as schema owner, after creating the named non-owner login roles.
 begin;
 revoke create on schema public from public;
+-- A restore without ACLs resets function permissions to PostgreSQL defaults.
+revoke all on function decide(uuid,uuid,int,text,text),take_preview(uuid),preview_pair(uuid),prune_reviews() from public;
 grant usage on schema public to clayday_api, clayday_worker;
 grant select,delete on invite to clayday_api;
 revoke insert,update on account from clayday_api;
@@ -24,4 +26,7 @@ grant usage on schema public to clayday_moderator;
 grant select on review_queue to clayday_moderator;
 grant execute on function take_preview(uuid) to clayday_moderator;
 grant execute on function decide(uuid,uuid,int,text,text) to clayday_moderator;
+grant select on schema_version to clayday_api, clayday_worker, clayday_moderator;
+grant select on review_inbox to clayday_moderator;
+grant execute on function preview_pair(uuid) to clayday_moderator;
 commit;

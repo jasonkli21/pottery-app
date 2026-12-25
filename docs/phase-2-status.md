@@ -1,9 +1,13 @@
 # Phase 2 implementation ledger
 2026-12-25 · HEAD 3712e0cf902e3caae24c6d689b39a870ca3c917f. Only the supplied Phase 2 handoff was untracked. Review A1–A11 retained. Baseline smoke passed. Initial verify and scan lacked FFmpeg and Gitleaks on PATH. Reran using ignored .local tools and PostgreSQL 16. Docker unavailable. Hosted and device gates remain closed.
 
-## Decision
+## Current assessment
 
-**Engineering — ready for independent source review, conditional on external evidence.** No known unresolved critical or high defect in the locally exercised paths. This is the implementation session’s assessment. No independent Phase 2 review has run.
+[Independent review and remediation](phase-2-review.md) supersedes this implementation report. Schema 004 and refreshed grants are required. Engineering is conditional. Beta and public release remain blocked.
+
+## Historical implementation decision
+
+**Engineering — ready for independent source review, conditional on external evidence.** No known unresolved critical or high defect in the locally exercised paths. This is the implementation session’s assessment. This assessment preceded the independent review.
 
 **Controlled staging and social beta — blocked. Public launch — blocked.** All Phase 1 [review gates](phase-1-review.md#release-procedure-and-evidence-still-required) remain open. Keep hosted community and new admissions off. No provisioning, paid service, deployment, push, submission, real user data, Phase 3 or publication of builds. The original Phase 1 reports and migrations are unchanged.
 

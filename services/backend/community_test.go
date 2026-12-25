@@ -13,8 +13,19 @@ import (
 	"time"
 )
 
-func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(string, string, string, any, int) []byte, piece, entry, pic, vid string, img []byte, restoreHash func()) string {
+func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(string, string, string, any, int) []byte, piece, entry, pic, vid string, img []byte, restoreHash func(), admin, worker *pgxpool.Pool) string {
 	ctx := context.Background()
+	for _, pool := range []*pgxpool.Pool{s.db, worker, mod} {
+		if !schemaReady(ctx, pool) {
+			t.Fatal("schema not accessible")
+		}
+	}
+	sql := func(query string, args ...any) {
+		t.Helper()
+		if _, err := admin.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
 	const base = "/v1/community/"
 	n := 0
 	send := func(user string, c M, status int) {
@@ -52,7 +63,17 @@ func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(str
 	for _, key := range []string{"COMMUNITY", "SOCIAL_WRITE", "PUBLISH", "MODERATION", "SOCIAL_CLIPS"} {
 		t.Setenv(key, "on")
 	}
-	call("invalid", "POST", base+"query", M{"view": "explore"}, 401)
+	for _, path := range []string{"query", "change", "stage", "media", "card"} {
+		method := "POST"
+		if path == "media" || path == "card" {
+			method = "GET"
+		}
+		call("invalid", method, base+path, nil, 401)
+	}
+	call("bob", "POST", base+"change", M{"action": "post", "owner": "alice"}, 422)
+	if strings.Contains(read("alice", "mine"), "self") {
+		t.Fatal("implicit profile")
+	}
 	call("alice", "POST", base+"query", M{"view": "explore", "before": "-2"}, 422)
 	for _, user := range []string{"alice", "bob"} {
 		c := M{"action": "profile", "rev": 0, "handle": user, "snapshot": M{"bio": "Wheel"}}
@@ -88,7 +109,7 @@ func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(str
 	send("alice", c, 200)
 	id := find("post", "")
 	var ok bool
-	if e := mod.QueryRow(ctx, "select video and length(content_hash)=32 from take_preview((select (media->0->>'id')::uuid from review_queue where id=$1))", id).Scan(&ok); e != nil || !ok {
+	if e := mod.QueryRow(ctx, "select video and length(content_hash)=32 and length(poster_hash)=32 from preview_pair((select (media->0->>'id')::uuid from review_queue where id=$1))", id).Scan(&ok); e != nil || !ok {
 		t.Fatal("review media", e)
 	}
 	decide(id, 1, "approve")
@@ -106,8 +127,34 @@ func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(str
 	getFile()
 	call("bob", "GET", base+"media?id="+file, nil, 200)
 	call("bob", "GET", base+"media?id="+file+"&thumb=1", nil, 200)
+	t.Setenv("SOCIAL_CLIPS", "off")
+	call("bob", "GET", base+"media?id="+file+"&thumb=1", nil, 403)
+	call("bob", "GET", base+"media?id="+file, nil, 403)
+	t.Setenv("SOCIAL_CLIPS", "on")
+	send("bob", M{"action": "report", "id": id, "rev": 2, "reason": "abuse"}, 200)
 	send("alice", M{"action": "delete", "id": id, "rev": 2}, 200)
+	var removed string
+	check(mod.QueryRow(ctx, "select reports->0->>'id' from review_inbox where id=$1 and state='deleted' and snapshot='{}' and media is null and maker=$2", id, a).Scan(&removed))
+	decide(removed, 2, "resolve")
 	call("bob", "GET", base+"media?id="+file, nil, 404)
+	expired := "82000000-0000-4000-8000-000000000099"
+	call("alice", "POST", base+"stage?id="+expired, img, 200)
+	sql("update asset set cleanup=now()-interval '1 minute' where id=$1", expired)
+	ws := *s
+	ws.worker = true
+	ws.db = worker
+	ws.files = interruptedStore{s.files}
+	rec := httptest.NewRecorder()
+	ws.ServeHTTP(rec, httptest.NewRequest("POST", "/tick", nil))
+	if rec.Code != 200 {
+		t.Fatal("failed tick")
+	}
+	check(admin.QueryRow(ctx, "select status='trash' and cleanup>now() from asset where id=$1", expired).Scan(&ok))
+	if !ok {
+		t.Fatal("expired stage revived")
+	}
+	send("alice", M{"action": "post", "rev": 0, "snapshot": M{"caption": "Expired"}, "uploads": []string{expired}}, 404)
+	sql("update asset set cleanup=now() where id=$1", expired)
 	stage := base + "stage?id=82000000-0000-4000-8000-000000000000"
 	call("alice", "POST", stage, img, 200)
 	send("alice", M{"action": "post", "rev": 0, "snapshot": M{"caption": "Independent"}, "uploads": []string{strings.Split(stage, "=")[1]}}, 200)
@@ -142,6 +189,7 @@ func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(str
 	c["cover"] = pic
 	send("alice", c, 200)
 	send("alice", c, 200)
+	send("alice", M{"action": "post", "op": c["op"], "rev": 0, "snapshot": M{"caption": "Replacement"}}, 409)
 	if strings.Contains(read("bob", "explore"), "Foot ring") {
 		t.Fatal("unreviewed")
 	}
@@ -167,6 +215,26 @@ func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(str
 	send("alice", M{"action": "withdraw", "id": id, "rev": 1}, 409)
 	call("bob", "GET", base+"card?id="+file, nil, 422)
 	call("alice", "GET", base+"card?id="+file, nil, 200)
+	// Same intent on distinct connections must apply once and replay cleanly.
+	follow := M{"action": "follow", "id": a, "rev": 2, "op": "84000000-0000-4000-8000-000000000001"}
+	raw, _ := json.Marshal(follow)
+	statuses := make(chan int, 2)
+	for range 2 {
+		go func() {
+			r := httptest.NewRequest("POST", base+"change", bytes.NewReader(raw))
+			r.Header.Set("Authorization", "Bearer bob")
+			w := httptest.NewRecorder()
+			s.ServeHTTP(w, r)
+			statuses <- w.Code
+		}()
+	}
+	if first, second := <-statuses, <-statuses; first != 200 || second != 200 {
+		t.Fatal("follow replay", first, second)
+	}
+	check(admin.QueryRow(ctx, "select count(*)=1 from edge where target=$1 and kind='follow'", a).Scan(&ok))
+	if !ok {
+		t.Fatal("duplicate follow")
+	}
 	send("bob", M{"action": "follow", "id": a, "rev": 2}, 200)
 	for _, action := range []string{"like", "save", "comment", "report"} {
 		send("bob", M{"action": action, "rev": 2, "id": id, "reason": "privacy", "snapshot": M{"caption": "Useful"}}, 200)
@@ -179,6 +247,7 @@ func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(str
 			t.Fatal("projection")
 		}
 	}
+	send("alice", M{"action": "delete", "id": comment, "rev": 2}, 404)
 	send("bob", M{"action": "delete", "id": comment, "rev": 2}, 200)
 	var report string
 	check(mod.QueryRow(ctx, "select reports->0->>'id' from review_queue where id=$1", id).Scan(&report))
@@ -190,15 +259,41 @@ func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(str
 	call("bob", "GET", path, nil, 404)
 	decide(id, 3, "restore")
 	decide(a, 2, "suspend")
+	call("alice", "GET", "/v1/records", nil, 200)
+	call("alice", "POST", base+"query", M{"view": "makers"}, 403)
+	send("alice", M{"action": "comment", "id": id, "rev": 4, "snapshot": M{"caption": "Suspended"}}, 403)
+	read("alice", "export")
 	call("bob", "GET", path, nil, 404)
 	decide(a, 3, "reinstate")
 	send("alice", M{"action": "edit", "id": id, "rev": 4, "snapshot": M{"caption": "Revised"}}, 200)
 	call("bob", "GET", path, nil, 404)
 	decide(id, 5, "approve")
+	sql("update counter set n=700 where bucket=(select id::text||':socialAttempts' from account where subject='bob')")
+	sql("update counter set n=1000 where bucket=(select id::text||':community' from account where subject='bob')")
+	send("bob", M{"action": "like", "rev": 6, "id": id}, 429)
+	call("bob", "POST", base+"query", M{"view": "explore"}, 429)
+	read("bob", "mine")
+	read("bob", "export")
+	sql("update counter set n=10 where bucket like '%:community'")
 	t.Setenv("COMMUNITY", "off")
 	call("bob", "GET", path, nil, 403)
+	send("bob", M{"action": "report", "id": id, "rev": 6, "reason": "spam"}, 200)
+	send("bob", M{"action": "report", "id": id, "rev": 6, "reason": "spam"}, 200)
+	check(mod.QueryRow(ctx, "select reports->0->>'id' from review_inbox where id=$1 and jsonb_array_length(reports)=1", id).Scan(&report))
+	decide(report, 6, "resolve")
 	send("bob", M{"action": "block", "id": a, "rev": 4}, 200)
+	sql("update counter set n=20 where bucket like '%:socialAttempts'")
 	t.Setenv("COMMUNITY", "on")
+	for _, view := range []string{"profile", "posts", "detail", "comments"} {
+		target := id
+		if view == "profile" || view == "posts" {
+			target = a
+		}
+		out := call("bob", "POST", base+"query", M{"view": view, "id": target}, 200)
+		if !bytes.Contains(out, []byte(`"items":[]`)) {
+			t.Fatal("blocked direct lookup", view)
+		}
+	}
 	call("bob", "GET", path, nil, 404)
 	send("bob", M{"action": "like", "id": id, "rev": 6}, 404)
 	r := httptest.NewRequest("GET", base+"media", nil)
@@ -217,6 +312,10 @@ func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(str
 	if strings.Contains(read("bob", "following"), "Revised") {
 		t.Fatal("refollow")
 	}
+	// Exercise a populated feed at the hosted five-connection pool bound.
+	sql("insert into publication(owner,kind,state,snapshot) select id,'post','live',jsonb_build_object('caption','Load sample') from account cross join generate_series(1,150) n where subject='alice'")
+	sql("insert into publication(owner,kind,state,parent,snapshot) select owner,'comment','live',id,'{}' from publication where snapshot->>'caption'='Load sample'")
+	sql("insert into edge select a.id,p.id,'follow' from account a, publication p where a.subject='bob' and p.handle='alice'")
 	done := make(chan time.Duration, 10)
 	for range 10 {
 		go func() {
@@ -237,6 +336,23 @@ func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(str
 	}
 	sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
 	t.Log("10 concurrent explore p50/p95", times[4], times[9])
+	firstPage := read("bob", "following")
+	t.Log("12-card feed JSON bytes", len(firstPage))
+	var page struct{ Items []struct{ ID, Cursor string } }
+	check(json.Unmarshal([]byte(firstPage), &page))
+	if len(page.Items) != 12 {
+		t.Fatal("short page")
+	}
+	secondPage := string(call("bob", "POST", base+"query", M{"view": "following", "before": page.Items[11].Cursor}, 200))
+	if strings.Count(secondPage, "Load sample") != 12 {
+		t.Fatal("missing next page")
+	}
+	for _, v := range page.Items {
+		if strings.Contains(secondPage, v.ID) {
+			t.Fatal("repeated cursor item")
+		}
+	}
+	sql("delete from publication where snapshot->>'caption'='Load sample'")
 	t.Log("one-card feed JSON bytes", len(read("bob", "explore")), "single JPEG preview bytes", len(call("bob", "GET", path+"&thumb=1", nil, 200)))
 	return path
 }

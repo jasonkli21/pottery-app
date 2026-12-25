@@ -12,6 +12,14 @@ createdb clayday_test
 psql -X -v ON_ERROR_STOP=1 -d clayday_test -f migrations/001.sql >/dev/null
 psql -X -v ON_ERROR_STOP=1 -d clayday_test -c "insert into account(subject) values('fixture-upgrade')" -f migrations/002.sql -c "insert into record(owner,id,kind,body) select id,gen_random_uuid(),'piece','{}' from account" -c "insert into asset(owner,id,target,bytes,digest,video,status,cleanup) select owner,gen_random_uuid(),id,100,'legacy',false,'ready',null from record" -f migrations/003.sql >/dev/null
 test "$(psql -XAt clayday_test -c "select count(*) from asset where status='ready' and content_hash is null and not staged and not exists(select from publication)")" = 1
+# Carry an open v3 report across the upgrade, then remove only fixtures.
+psql -Xv ON_ERROR_STOP=1 clayday_test \
+  -c "insert into account(subject) values('fixture-reporter')" \
+  -c "insert into publication(owner,kind,handle,snapshot,state) select id,'profile','upgrade','{}','live' from account where subject='fixture-upgrade'" \
+  -c "insert into complaint(owner,target,rev,reason) select a.id,p.id,p.rev,'spam' from account a,publication p where a.subject='fixture-reporter'" \
+  -f migrations/004.sql >/dev/null
+test "$(psql -XAt clayday_test -c "select count(*) from complaint where maker=target and reported_id=target")" = 1
+psql -Xv ON_ERROR_STOP=1 clayday_test -c "delete from account where subject='fixture-reporter'" >/dev/null
 psql -Xv ON_ERROR_STOP=1 clayday_test -c "delete from asset where owner=(select id from account where subject='fixture-upgrade')" >/dev/null
 test "$(psql -XAt clayday_test -c "delete from account where subject='fixture-upgrade' returning subject" -q)" = fixture-upgrade
 psql -X -v ON_ERROR_STOP=1 -d clayday_test -c 'create role clayday_api login; create role clayday_worker login; create role clayday_moderator login' -f ../../infra/grants.sql >/dev/null
@@ -21,10 +29,14 @@ CLAY_DISPOSABLE="$marker" CLAY_SOCKET="$dir" go test -race -count=1 ${CLAY_VERBO
 psql -Xv ON_ERROR_STOP=1 -d clayday_test -f ../../scripts/workload.sql
 pg_dump -Fc clayday_test > "$dir/test.dump"
 createdb restored
-pg_restore -e -d restored "$dir/test.dump"
+pg_restore -e --no-owner --no-acl -d restored "$dir/test.dump"
+psql -Xv ON_ERROR_STOP=1 restored -f ../../infra/grants.sql >/dev/null
+test "$(psql -XAt restored -c "select not has_function_privilege('clayday_api','decide(uuid,uuid,int,text,text)','execute') and not has_table_privilege('clayday_moderator','record','select') and has_function_privilege('clayday_moderator','preview_pair(uuid)','execute')")" = t
+test "$(psql -XAt restored -c "select count(*) from edge where kind='block'")" = 1
+test "$(psql -XAt restored -c "select count(*) from review_inbox where reports is not null")" = 1
 test "$(psql -XAt restored -c "select count(*) from record where kind='piece'")" = 2
 test "$(psql -XAt restored -c "select count(*) from record r left join record p on (r.owner,r.parent)=(p.owner,p.id) where r.parent is not null and p.id is null")" = 0
-test "$(psql -XAt restored -c "select max(version) from schema_version")" = 3
+test "$(psql -XAt restored -c "select max(version) from schema_version")" = 4
 test "$(psql -XAt restored -c "select count(*) from asset where status='ready' and content_hash is not null and poster_hash is not null")" = 1
 test "$(psql -XAt restored -c "select count(*) from publication where kind='post' and state='pending'")" = 1
 test "$(psql -XAt restored -c "select count(*)>0 from review_log")" = t

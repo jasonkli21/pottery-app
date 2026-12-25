@@ -286,10 +286,20 @@ assert.equal(
   "Three turns",
 );
 assert.equal(new Session("alice").read("socialDraft", null), null);
+const expectedOp = bob.read("socialDraft", null).change.op;
+lost = true;
 await press("Confirm for member review");
+await settle();
+assert.equal(bob.read("socialDraft", null).submitted, true);
+await press("Today");
+await press("Community");
+await settle();
+assert.equal(bob.read("socialDraft", null).change.op, expectedOp);
+await press("Retry submission");
 await settle();
 assert.equal(bob.read("socialDraft", null), null);
 const mine = await bob.request("/v1/community/query", "post", { view: "mine" });
+assert.equal(mine.items.length, 1);
 assert.equal(mine.items[0].state, "pending");
 assert.deepEqual(mine.items[0].snapshot, { caption: "Three turns" });
 await press("Explore");
@@ -338,5 +348,14 @@ assert.equal(
   bob.read("socialDraft", null).change.snapshot.caption,
   "Draft stays",
 );
+const savedDraft = bob.read("socialDraft", null);
+globalThis.adapter.runSync = (sql, ...params) => {
+  if (params[1] === "parked") throw Error("disk full");
+  return write(sql, ...params);
+};
+assert.throws(() => bob.swapSocialDraft(null, savedDraft), /disk full/);
+globalThis.adapter.runSync = write;
+assert.deepEqual(bob.read("socialDraft", null), savedDraft);
+assert.equal(bob.read("parked", null), null);
 await act(async () => tree.unmount());
 db.close();

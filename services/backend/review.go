@@ -35,12 +35,13 @@ func review(local bool, cfg *pgxpool.Config) (ok bool) {
 	d := json.NewDecoder(io.LimitReader(os.Stdin, 2048))
 	d.DisallowUnknownFields()
 	check(d.Decode(&c))
-	require(c.Page >= 0 && c.Page < 5000)
+	require(d.Decode(new(any)) == io.EOF && c.Page >= 0 && c.Page < 5000)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	db, e := pgxpool.NewWithConfig(ctx, cfg)
 	check(e)
 	defer db.Close()
+	require(schemaReady(ctx, db))
 	if c.Action == "queue" || c.Action == "file" {
 		dir := must("REVIEW_DIR")
 		info, e := os.Lstat(dir)
@@ -51,38 +52,41 @@ func review(local bool, cfg *pgxpool.Config) (ok bool) {
 		if c.Action == "queue" {
 			require(c.ID == "" || uuid.MatchString(c.ID))
 			check(db.QueryRow(ctx, `select coalesce(jsonb_agg(to_jsonb(x)),'[]') from
- (select * from review_queue where case when $1::text='' then state='pending' or reports is not null else id::text=$1 end
+ (select * from review_inbox where case when $1::text='' then state='pending' or reports is not null else id::text=$1 end
  order by (reports is not null) desc,changed,id limit 12 offset $2) x`, c.ID, 12*c.Page).Scan(&out))
 		} else {
 			require(uuid.MatchString(c.ID))
 			var k string
-			var hash []byte
+			var hash, poster []byte
 			var size int
 			var video bool
-			check(db.QueryRow(ctx, "select * from take_preview($1)", c.ID).Scan(&k, &video, &size, &hash))
+			check(db.QueryRow(ctx, "select * from preview_pair($1)", c.ID).Scan(&k, &video, &size, &hash, &poster))
 			var store storage
 			if local {
 				store = disk(must("OBJECT_DIR"))
 			} else {
 				store = bucket()
 			}
-			f, e := store.get(ctx, k)
-			check(e)
-			defer f.Close()
-			out, e = io.ReadAll(io.LimitReader(f, int64(min(25000000, size))+1))
-			check(e)
-			digest := sha256.Sum256(out)
-			require(len(out) > 0 && len(out) <= size && bytes.Equal(hash, digest[:]))
+			verified := func(key string, want []byte, limit int) []byte {
+				f, e := store.get(ctx, key)
+				check(e)
+				defer f.Close()
+				data, e := io.ReadAll(io.LimitReader(f, int64(min(limit, size))+1))
+				check(e)
+				digest := sha256.Sum256(data)
+				require(len(data) > 0 && len(data) <= min(limit, size) && bytes.Equal(want, digest[:]))
+				return data
+			}
+			out = verified(k, hash, 25000000)
+			thumb := verified(k+".jpg", poster, 300000)
+			require(len(out)+len(thumb) == size)
+			writeEvidence(dir, "poster.jpg", thumb)
 			name = "preview.jpg"
 			if video {
 				name = "preview.mp4"
 			}
 		}
-		dest, e := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		check(e)
-		_, e = dest.Write(out)
-		check(e)
-		check(dest.Close())
+		writeEvidence(dir, name, out)
 	} else {
 		require(uuid.MatchString(c.ID) && uuid.MatchString(c.Op) && c.Rev > 0)
 		if one(c.Action, "approve|restore") && !posting() {
@@ -93,4 +97,12 @@ func review(local bool, cfg *pgxpool.Config) (ok bool) {
 	}
 	fmt.Println("Review command completed")
 	return true
+}
+
+func writeEvidence(dir, name string, out []byte) {
+	dest, e := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	check(e)
+	_, e = dest.Write(out)
+	check(e)
+	check(dest.Close())
 }

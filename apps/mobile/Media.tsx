@@ -142,10 +142,11 @@ export async function attach(
   source: "Photo" | "Clip" | "Library" | "Recover",
   draftKey = "draft",
   maxFiles = 12,
+  stillsOnly = false,
 ) {
   const options: Picker.ImagePickerOptions = {
     mediaTypes:
-      source === "Photo"
+      source === "Photo" || stillsOnly
         ? ["images"]
         : source === "Clip"
           ? ["videos"]
@@ -194,6 +195,7 @@ export async function attach(
     const video = a.type === "video";
     let uri = a.uri;
     if (video) {
+      if (stillsOnly) throw new Fault(422, "Choose a photograph.");
       if ((a.duration ?? 0) > 30000)
         throw new Fault(422, "Choose a clip under 30 seconds.");
     } else {

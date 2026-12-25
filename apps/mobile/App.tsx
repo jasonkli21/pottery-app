@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { Alert, Linking, StatusBar } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
+  EmailAuthProvider,
+  reauthenticateWithCredential,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   sendEmailVerification,
@@ -10,7 +12,7 @@ import {
   signOut,
   type User,
 } from "firebase/auth";
-import { B, Card, Field, H, Page, P, Label } from "./ui";
+import { ask, B, Card, Field, H, Page, P, Label } from "./ui";
 import { auth, demo, Session } from "./session";
 import Studio from "./Studio";
 export const support = () =>
@@ -112,6 +114,37 @@ function Gate() {
             title="Send another link"
             on={() =>
               run(() => sendEmailVerification(user), "Check your inbox.")
+            }
+          />
+          <Field
+            label="Confirm password to delete"
+            secret
+            v={password}
+            set={setPassword}
+          />
+          <B
+            danger
+            title="Delete account"
+            disabled={busy || !password}
+            on={() =>
+              ask(
+                "Delete this login and any studio work?",
+                "All journal and community work will be removed.",
+                () =>
+                  run(async () => {
+                    await reauthenticateWithCredential(
+                      user,
+                      EmailAuthProvider.credential(user.email!, password),
+                    );
+                    const closing = new Session(user);
+                    await closing.request("/v1/me", "delete");
+                    try {
+                      closing.purge();
+                    } finally {
+                      await signOut(auth!);
+                    }
+                  }, "Deletion requested."),
+              )
             }
           />
           <B title="Sign out" on={() => run(() => signOut(auth!))} />

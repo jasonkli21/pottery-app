@@ -75,7 +75,7 @@ func TestJournal(t *testing.T) {
 	}
 	now := time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC)
 	asRole := func(name string) *pgxpool.Pool {
-		pool, e := pgxpool.New(context.Background(), "host="+dir+" user=clayday_"+name+" dbname=clayday_test sslmode=disable default_query_exec_mode=describe_exec")
+		pool, e := pgxpool.New(context.Background(), "host="+dir+" user=clayday_"+name+" dbname=clayday_test sslmode=disable pool_max_conns=5 default_query_exec_mode=describe_exec")
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -126,6 +126,15 @@ func TestJournal(t *testing.T) {
 	const profile = "10000000-0000-4000-8000-000000000005"
 	const task = "10000000-0000-4000-8000-000000000006"
 	const test = "10000000-0000-4000-8000-000000000007"
+	// A recent login may cancel before admission, even with seats closed.
+	t.Setenv("ADMISSION", "off")
+	call("alice", "DELETE", "/v1/me", nil, 200)
+	call("alice", "DELETE", "/v1/me", nil, 200)
+	call("alice", "GET", "/v1/me", nil, 403)
+	if _, err := db.Exec(context.Background(), "delete from account where subject='alice' and state='deleting'"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ADMISSION", "on")
 	// Fill all but one seat and race two admissions through separate handlers.
 	_, e = db.Exec(context.Background(), "insert into account(subject) select 'fixture'||i from generate_series(1,49) i")
 	if e != nil {
@@ -372,7 +381,7 @@ func TestJournal(t *testing.T) {
 	call(alice, "GET", "/v1/records", nil, 200)
 	_, poster := photo(img.Bytes())
 	sqlExec("update asset set poster_hash=null where id=$1", pic)
-	socialPath := exerciseCommunity(t, &s, asRole("moderator"), call, id, entry, pic, vid, img.Bytes(), func() { sqlExec("update asset set poster_hash=sha256($2::bytea) where id=$1", pic, poster) })
+	socialPath := exerciseCommunity(t, &s, asRole("moderator"), call, id, entry, pic, vid, img.Bytes(), func() { sqlExec("update asset set poster_hash=sha256($2::bytea) where id=$1", pic, poster) }, db, workerPool)
 	// A removed attachment cannot be reinstated by an old pending upload after physical cleanup.
 	mut(change{Op: "10000000-0000-4000-8000-000000000010", ID: vid, Kind: "media", Delete: true}, 200)
 	s.worker = true
@@ -387,7 +396,9 @@ func TestJournal(t *testing.T) {
 	mut(change{Op: "10000000-0000-4000-8000-000000000009", ID: id, Kind: "piece", Body: c.Body}, 409)
 	call(alice, "GET", path, nil, 404)
 	call("bob", "GET", socialPath, nil, 200)
+	sqlExec("insert into edge select a.id,p.id,'follow' from account a,publication p where a.subject='alice' and p.handle='bob'")
 	call(alice, "DELETE", "/v1/me", nil, 200)
+	assertN("select count(*) from edge", 0)
 	call("bob", "GET", socialPath, nil, 404)
 	assertN("select count(*) from handle_hold", 1)
 	call(alice, "GET", "/v1/me", nil, 403)

@@ -86,6 +86,8 @@ func (q *request) browse() any {
 	q.begin()
 	own := one(d.View, "mine|export|blocked")
 	if !own {
+		q.count("communityAttempts", 50000)
+		q.count(q.owner+":community", 1000)
 		if !socialOpen() {
 			paused()
 		}
@@ -111,7 +113,7 @@ func (q *request) browse() any {
 	if suspended && !own {
 		paused()
 	}
-	out := M{"open": socialOpen() && !suspended, "posting": posting() && !suspended, "terms": terms, "schema": 2}
+	out := M{"open": socialOpen() && !suspended, "posting": posting() && !suspended, "terms": terms, "schema": 2, "clips": env("SOCIAL_CLIPS") == "on" && socialOpen() && !suspended}
 	self := q.collect(projection+"where p.owner=$1 and p.kind='profile'", q.owner)
 	if len(self) > 0 {
 		out["self"] = self[0]
@@ -165,8 +167,10 @@ var handlePattern = regexp.MustCompile("^[a-z][a-z0-9_]{2,23}$")
 var objection = regexp.MustCompile(`(?i)(https?[:/]|www[.]|@|[[:alnum:]]\.[a-z]{2,}\b|[[:cntrl:]]|[\x{202a}-\x{202e}\x{2066}-\x{2069}]|kill yourself|porn|fuck|nazi)`)
 
 func filterText(v string, max int) {
-	require(len(v) <= max)
-	if objection.MatchString(v) {
+	if len(v) > max {
+		fail(422, "Shorten this field to "+strconv.Itoa(max)+" UTF-8 bytes or fewer.")
+	}
+	if objection.MatchString(strings.ReplaceAll(strings.ReplaceAll(v, "\n", " "), "\r", " ")) {
 		fail(422, "Remove links, contact details or inappropriate language.")
 	}
 	for _, word := range strings.Split(env("FILTER_WORDS"), ",") {
@@ -211,6 +215,14 @@ func (q *request) socialChange() {
 	raw, _ := json.Marshal(c)
 	digest := sha256.Sum256(append([]byte("social:"), raw...))
 	q.begin()
+	safety := one(c.Action, "withdraw|delete|report|block|unblock")
+	if safety {
+		q.count(q.owner+":safetyAttempts", 1200)
+	} else {
+		q.count(q.owner+":socialAttempts", 700)
+	}
+	q.commit()
+	q.begin()
 	defer q.finish()
 	q.socialLock()
 	var old []byte
@@ -226,7 +238,7 @@ func (q *request) socialChange() {
 	}
 	q.exec("insert into operation values($1,$2,$3)", q.owner, c.Op, digest[:])
 	a := c.Action
-	safety := one(a, "withdraw|delete|report|block|unblock")
+
 	if !safety {
 		if !socialOpen() || env("SOCIAL_WRITE") != "on" {
 			paused()
@@ -287,6 +299,11 @@ func (q *request) socialChange() {
 		}
 	case "report":
 		require(author != q.owner && one(c.Reason, "abuse|spam|objectionable|privacy|other"))
+		var duplicate bool
+		check(q.row("select exists(select from complaint where owner=$1 and target=$2 and rev=$3)", q.owner, c.ID, c.Rev).Scan(&duplicate))
+		if duplicate {
+			return
+		}
 		q.count(q.owner+":report", 10)
 		q.count("reports", 500)
 		q.exec("insert into complaint(owner,target,rev,reason) values($1,$2,$3,$4) on conflict do nothing", q.owner, c.ID, c.Rev, c.Reason)
@@ -407,7 +424,7 @@ func (q *request) submit(c socialChange, kind, state string) {
 		var video bool
 		check(q.row(`select video from asset where owner=$1 and id=$2 and status='ready'
  and octet_length(content_hash)=32 and octet_length(poster_hash)=32
- and ((not staged and target::text=$3) or (staged and $3='' and cleanup>now())) for update`, q.owner, id, target).Scan(&video))
+ and ((not staged and target::text=$3) or (staged and $3='' and cleanup>clock_timestamp())) for update`, q.owner, id, target).Scan(&video))
 		if video && (a == "profile" || env("SOCIAL_CLIPS") != "on") {
 			fail(422, "Use a still image.")
 		}

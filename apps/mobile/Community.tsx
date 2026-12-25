@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   Alert,
   AppState,
@@ -73,7 +73,11 @@ export function startProcess(s: Session, r: Row) {
     );
     return;
   }
-  s.write(key, draft("post", undefined, r));
+  try {
+    s.write(key, draft("post", undefined, r));
+  } catch {
+    Alert.alert("Cannot start draft", "Check device storage and try again.");
+  }
 }
 function Story({ data }: { data: Snapshot }) {
   return (
@@ -120,7 +124,7 @@ export default function Community({
     [message, say] = useState(""),
     [busy, wait] = useState(false),
     [query, search] = useState(""),
-    [filter, choose] = useState(""),
+    [filter, choose] = useState<Query["filter"]>(),
     [value, match] = useState(""),
     [current, setDraft] = useState<SocialDraft | null>(() => s.read(key, null)),
     [editing, edit] = useState(!!current),
@@ -134,6 +138,19 @@ export default function Community({
     [eventPage, eventsPage] = useState(0),
     [gallery, expand] = useState(""),
     [album, openAlbum] = useState("");
+  const [visible, setVisible] = useState<string[]>([]);
+  const visibility = useCallback(
+    ({ viewableItems }: { viewableItems: readonly { item: Pub }[] }) => {
+      setVisible(viewableItems.map((v) => v.item.id));
+    },
+    [],
+  );
+  const invalidate = useCallback((message: string) => {
+    show(undefined);
+    select(undefined);
+    flag(undefined);
+    say(message);
+  }, []);
   const entries = rows
     .filter((x) => x.parent === current?.parent && x.kind === "entry")
     .reverse();
@@ -166,21 +183,36 @@ export default function Community({
       persist({ ...current, change: { ...current.change, ...patch } });
   }
   function clear(d: SocialDraft) {
-    const parked = s.read<SocialDraft | null>("parked", null);
-    if (!persist(parked)) return;
-    if (parked) s.write("parked", null);
+    try {
+      const parked = s.read<SocialDraft | null>("parked", null);
+      if (s.read<SocialDraft | null>(key, null)?.id !== d.id) return false;
+      s.swapSocialDraft(parked, null);
+      setDraft(parked);
+    } catch {
+      say("Could not close draft. Check storage and My work before retrying.");
+      return false;
+    }
     edit(false);
     review(false);
-    for (const a of d.files) {
-      const f = s.file(a.id);
-      if (f.exists) f.delete();
+    try {
+      for (const a of d.files) {
+        const f = s.file(a.id);
+        if (f.exists) f.delete();
+      }
+    } catch {
+      Alert.alert(
+        "Local files remain",
+        "Clear app data before sharing this device.",
+      );
     }
+    return true;
   }
   function open(d: SocialDraft) {
     eventsPage(0);
     expand("");
-    if (!current) persist(d);
-    else if (
+    if (!current) {
+      if (!persist(d)) return;
+    } else if (
       current.change.action !== d.change.action ||
       current.change.id !== d.change.id
     ) {
@@ -203,6 +235,7 @@ export default function Community({
     review(false);
   }
   function back() {
+    if (busy) return true;
     if (report) flag(undefined);
     else if (preview) review(false);
     else if (editing) edit(false);
@@ -265,6 +298,18 @@ export default function Community({
     });
     return () => controller.abort();
   }, [s, route, refresh, active]);
+  // Expire rendered member data even if the app stays open offline.
+  // Refresh is explicit to avoid polling and background media charges.
+  useEffect(() => {
+    if (!page || route.view === "mine" || route.view === "blocked") return;
+    const timer = setTimeout(() => {
+      show(undefined);
+      select(undefined);
+      flag(undefined);
+      say("Refresh to check that this work is still available.");
+    }, 120000);
+    return () => clearTimeout(timer);
+  }, [page, route.view]);
   async function run(fn: () => Promise<void>) {
     if (s.socialBusy) return;
     s.setSocialBusy(true);
@@ -273,6 +318,11 @@ export default function Community({
     try {
       await fn();
     } catch (e) {
+      if (!(e instanceof Fault) || [401, 403, 404, 409, 503].includes(e.code)) {
+        show(undefined);
+        select(undefined);
+        flag(undefined);
+      }
       say(reason(e));
     } finally {
       s.setSocialBusy(false);
@@ -321,11 +371,14 @@ export default function Community({
     });
   }
   async function submit(d: SocialDraft) {
-    const cover = [...files, ...d.files].some((a) => a?.id === d.change.cover)
-      ? d.change.cover
-      : undefined;
+    const cover =
+      d.submitted ||
+      [...files, ...d.files].some((a) => a?.id === d.change.cover)
+        ? d.change.cover
+        : undefined;
     const c = { ...d.change, cover, uploads: d.files.map((a) => a.id) };
-    if (!persist({ ...d, submitted: true })) return;
+    if (!persist({ ...d, change: c, submitted: true })) return;
+    let sending = false;
     try {
       for (const a of d.files)
         await s.request(
@@ -335,13 +388,19 @@ export default function Community({
           { "X-Clayday-id": a.id },
           a.video,
         );
+      sending = true;
       await send(c);
     } catch (e) {
-      if (e instanceof Fault && e.code >= 400 && e.code < 500 && !d.submitted)
-        persist(d);
+      if (
+        e instanceof Fault &&
+        (!d.submitted || sending) &&
+        ([404, 409, 413, 422, 507].includes(e.code) ||
+          (!d.submitted && e.code < 500))
+      )
+        persist({ ...d, submitted: false });
       throw e;
     }
-    clear(d);
+    if (!clear(d)) return;
     go({ view: "mine" });
     say("Submitted for review. Only you and reviewers can see it for now.");
   }
@@ -420,6 +479,10 @@ export default function Community({
     const cover =
       selection.find((a) => a.id === d.change.cover) || selection[0];
     const checking = preview || d.submitted;
+    const blockedClip = selection.some((a) => a.video) && page && !page.clips;
+    const normalized = Object.fromEntries(
+      Object.entries(snapshot).map(([k, v]) => [k, v?.trim()]),
+    );
     return (
       <Card>
         <H>
@@ -444,8 +507,8 @@ export default function Community({
         )}
         {checking ? (
           <>
-            <Label>@{profile ? d.change.handle : self?.handle}</Label>
-            <Story data={snapshot} />
+            <Label>@{profile ? d.change.handle?.trim() : self?.handle}</Label>
+            <Story data={normalized} />
             {selection
               .sort((a, b) => (a === cover ? -1 : b === cover ? 1 : 0))
               .map((a, i) => (
@@ -453,6 +516,13 @@ export default function Community({
                   <Label>
                     {i === 0 ? "COVER" : "PHOTO OR CLIP " + (i + 1)}
                   </Label>
+                  {sources
+                    .slice(1)
+                    .map((source, idx) =>
+                      source.media.includes(a.id) ? (
+                        <Label key={source.id}>STEP {idx + 1}</Label>
+                      ) : null,
+                    )}
                   <Media s={s} a={a} local={d.files.includes(a)} />
                   {i > 0 && !d.submitted && (
                     <B
@@ -582,6 +652,22 @@ export default function Community({
           </>
         )}
         {!checking &&
+          editingPost &&
+          steps.map((k, i) =>
+            snapshot[k] !== undefined ? (
+              <Field
+                key={k}
+                label={"Public step " + (i + 1)}
+                v={snapshot[k]}
+                set={(v) => fields({ [k]: v })}
+                multi
+              />
+            ) : null,
+          )}
+        {blockedClip && (
+          <P>Community clips are paused. Remove the clip or keep this draft.</P>
+        )}
+        {!checking &&
           d.files.map((a) => (
             <View key={a.id}>
               <Media s={s} a={a} local />
@@ -632,6 +718,7 @@ export default function Community({
                           source,
                           key,
                           profile ? 1 : 10 - files.length,
+                          profile || !page?.clips,
                         ),
                       )
                     }
@@ -672,7 +759,10 @@ export default function Community({
             disabled={
               busy ||
               (!d.submitted &&
-                (stale || !page?.posting || (!profile && !ready)))
+                (stale ||
+                  !!blockedClip ||
+                  !page?.posting ||
+                  (!profile && !ready)))
             }
             on={() => run(() => submit(d))}
           />
@@ -744,19 +834,41 @@ export default function Community({
             </Label>
           )}
           {p.mine && <Label>{p.state.toUpperCase()}</Label>}
+          {p.mine && p.state === "hidden" && (
+            <P>
+              Reviewers hid this submission. Contact Help &amp; appeals for
+              details or to request another review.
+            </P>
+          )}
         </RowBox>
-        {p.media
+        {(detail || visible.includes(p.id) ? p.media : [])
           .slice(0, detail || album === p.id ? p.media.length : 1)
           .map((a) => (
-            <CommunityMedia
-              key={version + a.id}
-              a={a}
-              s={s}
-              detail={main}
-              own={p.mine}
-              share={p.mine && p.state === "live" && post}
-            />
+            <View key={version + a.id}>
+              {main && a.step > 0 && <Label>STEP {a.step}</Label>}
+              {a.video && !page?.clips && !p.mine ? (
+                <P>Clip playback paused.</P>
+              ) : (
+                <CommunityMedia
+                  a={a}
+                  s={s}
+                  detail={main}
+                  own={p.mine}
+                  invalidate={p.mine ? undefined : invalidate}
+                  share={
+                    p.mine &&
+                    p.state === "live" &&
+                    post &&
+                    page?.open &&
+                    self?.state === "live"
+                  }
+                />
+              )}
+            </View>
           ))}
+        {!detail && p.media.length > 0 && !visible.includes(p.id) && (
+          <View style={styles.image} />
+        )}
         {main && !detail && p.media.length > 1 && (
           <B
             title={
@@ -767,7 +879,7 @@ export default function Community({
             on={() => openAlbum(album === p.id ? "" : p.id)}
           />
         )}
-        {main ? (
+        {main || p.kind === "comment" ? (
           <Story data={p.snapshot} />
         ) : (
           <>
@@ -863,7 +975,7 @@ export default function Community({
                     ask(
                       "Withdraw from members?",
                       maker
-                        ? "Your profile and work disappear until you resubmit your profile for review. Followers are removed."
+                        ? "Followers are removed. Your profile and work disappear. Approving a new profile revision will show your previous live work again."
                         : "This copy stays private in My work. Comments, saves and likes will be cleared.",
                       () => act("withdraw", p),
                       "Withdraw",
@@ -994,9 +1106,14 @@ export default function Community({
                   title="Create maker profile"
                   on={() => {
                     if (current && current.change.action !== "profile") {
-                      s.write("parked", current);
-                      persist(draft("profile"));
-                      edit(true);
+                      try {
+                        const next = draft("profile");
+                        s.swapSocialDraft(next, current);
+                        setDraft(next);
+                        edit(true);
+                      } catch {
+                        say("Cannot save profile draft. Check device storage.");
+                      }
                     } else open(draft("profile"));
                   }}
                 />
@@ -1019,7 +1136,9 @@ export default function Community({
                   <Choice
                     values={["All", ...filters]}
                     value={filter || "All"}
-                    set={(x) => choose(x === "All" ? "" : x)}
+                    set={(x) =>
+                      choose(x === "All" ? undefined : (x as Query["filter"]))
+                    }
                   />
                   {!!filter && (
                     <Field label={"Exact " + filter} v={value} set={match} />
@@ -1092,6 +1211,7 @@ export default function Community({
             }
             data={composing || report ? [] : page?.items || []}
             keyboardShouldPersistTaps="handled"
+            onViewableItemsChanged={visibility}
             initialNumToRender={3}
             windowSize={3}
             contentContainerStyle={styles.stack}

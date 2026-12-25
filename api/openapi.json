@@ -144,14 +144,16 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Selection"
-            }
+            },
+            "maxItems": 7
           },
           "uploads": {
             "type": "array",
             "items": {
               "type": "string",
               "format": "uuid"
-            }
+            },
+            "maxItems": 10
           },
           "cover": {
             "type": "string",
@@ -192,7 +194,15 @@
             "type": "string"
           },
           "filter": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "type",
+              "technique",
+              "clay",
+              "glaze",
+              "cone",
+              "outcome"
+            ]
           },
           "value": {
             "type": "string"
@@ -363,6 +373,9 @@
           },
           "posting": {
             "type": "boolean"
+          },
+          "clips": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -370,7 +383,8 @@
           "schema",
           "terms",
           "open",
-          "posting"
+          "posting",
+          "clips"
         ]
       },
       "Body": {
@@ -915,7 +929,11 @@
             "name": "X-Clayday-thumb",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "0",
+                "1"
+              ]
             }
           }
         ],
@@ -1310,7 +1328,11 @@
             "name": "X-Clayday-thumb",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "0",
+                "1"
+              ]
             }
           }
         ],

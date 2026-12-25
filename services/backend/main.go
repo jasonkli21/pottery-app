@@ -107,7 +107,8 @@ func (q *request) identify() {
 	}
 	uid := h[7:]
 	email := uid
-	recent := true
+	recent, verified := true, true
+	deleting := q.r.Method == "DELETE" && q.r.URL.Path == "/v1/me"
 	if q.local {
 		if uid != "alice" && uid != "bob" {
 			fail(401, "Sign in again")
@@ -120,21 +121,58 @@ func (q *request) identify() {
 			}
 			fail(503, "Identity unavailable")
 		}
-		if t.Claims["email_verified"] != true {
+		verified = t.Claims["email_verified"] == true
+		if !deleting && !verified {
 			fail(403, "Verify your email first")
 		}
 		uid = t.UID
 		email, _ = t.Claims["email"].(string)
 		email = strings.ToLower(email)
-		recent = t.AuthTime > q.now().Unix()-300
+		recent = t.AuthTime > q.now().Unix()-300 && t.AuthTime <= q.now().Unix()+30
 	}
-	require(q.r.URL.RawQuery == "")
+	require(q.r.URL.RawQuery == "" && !q.r.URL.ForceQuery)
+	if deleting && !recent {
+		fail(401, "Reauthenticate first")
+	}
 	q.begin()
 	var state string
 	find := func() error {
 		return q.row("select id,state from account where subject=$1", uid).Scan(&q.owner, &state)
 	}
+	if deleting {
+		// Serialize a login-only cancellation against first admission.
+		q.exec("select pg_advisory_xact_lock(401)")
+	}
 	e := find()
+	if deleting {
+		if errors.Is(e, pgx.ErrNoRows) {
+			// A pending cleanup row grants no studio access. Bound creation
+			// independently of admitted members' deletion rights.
+			q.count("loginCancellations", 20)
+			check(q.row("insert into account(subject) values($1) returning id", uid).Scan(&q.owner))
+		} else {
+			check(e)
+			if state == "deleting" {
+				q.commit()
+				return
+			}
+			if !verified || state != "active" {
+				fail(403, "Account unavailable")
+			}
+		}
+		if verified {
+			q.exec("delete from invite where email=$1", email)
+		}
+		q.socialLock()
+		q.exec("insert into handle_hold(digest) select sha256(convert_to(handle,'UTF8')) from publication where owner=$1 and kind='profile' on conflict do nothing", q.owner)
+		q.exec("delete from edge where owner=$1", q.owner)
+		q.exec("delete from publication where owner=$1", q.owner)
+		q.exec("update account set state='deleting' where id=$1", q.owner)
+		q.exec("delete from device where owner=$1", q.owner)
+		q.exec("update asset set status='trash',cleanup=now() where owner=$1", q.owner)
+		q.commit()
+		return
+	}
 	if errors.Is(e, pgx.ErrNoRows) && q.r.URL.Path == "/v1/me" && q.r.Method == "GET" {
 		q.exec("select pg_advisory_xact_lock(401)")
 		e = find()
@@ -159,32 +197,19 @@ func (q *request) identify() {
 		fail(403, "Account unavailable or deletion pending")
 	}
 	check(e)
-	if q.r.Method != "DELETE" || q.r.URL.Path != "/v1/me" {
-		if strings.HasPrefix(q.r.URL.Path, "/v1/community/") {
-			if q.r.URL.Path == "/v1/community/change" {
-				q.count(q.owner+":socialAttempts", 700)
-			} else {
-				q.count("communityAttempts", 50000)
-				q.count(q.owner+":community", 1000)
-			}
+	if strings.HasPrefix(q.r.URL.Path, "/v1/community/") {
+		// Change and query charge separate safety/management budgets after decoding.
+		if q.r.URL.Path == "/v1/community/change" || q.r.URL.Path == "/v1/community/query" {
+			// Include invalid payloads without consuming ordinary browse/media quota.
+			q.count(q.owner+":communityJSON", 3000)
 		} else {
-			q.count(q.owner+":requests", 4000)
+			q.count("communityAttempts", 50000)
+			q.count(q.owner+":community", 1000)
 		}
+	} else {
+		q.count(q.owner+":requests", 4000)
 	}
 	q.commit()
-	if q.r.Method == "DELETE" && q.r.URL.Path == "/v1/me" {
-		if !recent {
-			fail(401, "Reauthenticate first")
-		}
-		q.begin()
-		q.socialLock()
-		q.exec("insert into handle_hold(digest) select sha256(convert_to(handle,'UTF8')) from publication where owner=$1 and kind='profile' on conflict do nothing", q.owner)
-		q.exec("delete from publication where owner=$1", q.owner)
-		q.exec("update account set state='deleting' where id=$1", q.owner)
-		q.exec("delete from device where owner=$1", q.owner)
-		q.exec("update asset set status='trash',cleanup=now() where owner=$1", q.owner)
-		q.commit()
-	}
 }
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
@@ -299,6 +324,13 @@ func validateRuntime(cfg *pgxpool.Config, mode, role string) {
 		panic("invalid runtime identity")
 	}
 }
+func schemaReady(ctx context.Context, db *pgxpool.Pool) bool {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var ready bool
+	return db.QueryRow(ctx, "select array_agg(version order by version)=array[1,2,3,4] from schema_version").Scan(&ready) == nil && ready
+}
+
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -324,6 +356,9 @@ func main() {
 	s.db, e = pgxpool.NewWithConfig(ctx, cfg)
 	check(e)
 	defer s.db.Close()
+	if !schemaReady(ctx, s.db) {
+		panic("database unavailable or incompatible schema")
+	}
 	addr := ":" + must("PORT")
 	if s.local {
 		addr = "127.0.0.1" + addr

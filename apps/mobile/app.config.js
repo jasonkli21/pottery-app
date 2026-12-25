@@ -6,6 +6,21 @@ const production =
   process.env.EAS_BUILD_PROFILE === "production" ||
   process.env.EXPO_PUBLIC_ENV === "production";
 if (
+  (process.env.EAS_BUILD_PROFILE &&
+    !["development", "beta", "production"].includes(
+      process.env.EAS_BUILD_PROFILE,
+    )) ||
+  (process.env.EXPO_PUBLIC_ENV &&
+    !["staging", "production"].includes(process.env.EXPO_PUBLIC_ENV)) ||
+  (process.env.EAS_BUILD_PROFILE === "development" &&
+    (production || beta || !local)) ||
+  (beta &&
+    (process.env.EXPO_PUBLIC_ENV !== "staging" ||
+      process.env.EXPO_PUBLIC_LOCAL !== "no" ||
+      !/^https:\/\/[a-z0-9.-]+$/.test(process.env.EXPO_PUBLIC_POLICY || "")))
+)
+  throw Error("Choose an explicit matching build environment");
+if (
   production &&
   (beta ||
     process.env.EXPO_PUBLIC_LOCAL !== "no" ||
@@ -35,11 +50,18 @@ if (
   throw Error("Incomplete or mixed staging build configuration");
 }
 const identifier =
-  "studio.clayday.app" + (beta ? ".staging" : local ? ".local" : "");
+  "studio.clayday.app" +
+  (beta ? ".staging" : local ? ".local" : production ? "" : ".preview");
 module.exports = {
   name: "Clayday",
   slug: "clayday",
-  scheme: beta ? "clayday-staging" : local ? "clayday-local" : "clayday",
+  scheme: beta
+    ? "clayday-staging"
+    : local
+      ? "clayday-local"
+      : production
+        ? "clayday"
+        : "clayday-preview",
   version: "1.2.0",
   icon: "./icon.png",
   splash: {

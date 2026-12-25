@@ -1,6 +1,6 @@
 # Working on Clayday
 
-Read docs/CLAYDAY_PHASE_1_IMPLEMENTATION.md and docs/phase-1-status.md. Read docs/CLAYDAY_PHASE_2_IMPLEMENTATION.md and docs/phase-2-status.md. Keep the studio private. Only explicit reviewed snapshots may reach admitted members. No payments or automated clay, kiln or chemical safety judgments.
+Read docs/CLAYDAY_PHASE_1_IMPLEMENTATION.md and docs/phase-1-status.md. Read docs/CLAYDAY_PHASE_2_IMPLEMENTATION.md and docs/phase-2-status.md. Check docs/phase-2-review.md for current gates and migration 004. Keep the studio private. Only explicit reviewed snapshots may reach admitted members. No payments or automated clay, kiln or chemical safety judgments.
 
 - Audit status before edits. Keep Expo, Go, PostgreSQL, Cloud Run, Neon and private R2. Free local commands are in README.md. No paid services, publishing, pushing or deployment without explicit authorization.
 - Every private route authenticates. Use the internal owner on every join, mutation, job and object operation. Test two principals. Only local loopback accepts synthetic identities. Never log credentials, content, media identifiers or location.

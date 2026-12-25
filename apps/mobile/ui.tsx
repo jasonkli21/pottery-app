@@ -53,8 +53,8 @@ export const styles = StyleSheet.create({
     borderWidth: 1,
   },
   button: {
-    minHeight: 46,
-    minWidth: 46,
+    minHeight: 48,
+    minWidth: 48,
     borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",

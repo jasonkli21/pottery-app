@@ -2,6 +2,7 @@
   "build": {
     "development": {
       "developmentClient": true,
+      "env": { "EXPO_PUBLIC_LOCAL": "yes" },
       "distribution": "internal"
     },
     "beta": {

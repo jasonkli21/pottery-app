@@ -1261,6 +1261,18 @@ export default function Studio({ s, exit, support }: Props) {
                   })
                 }
               />
+              <B
+                danger
+                title="Delete account"
+                disabled={pending || !password}
+                on={() =>
+                  ask(
+                    "Delete account and all work?",
+                    "This also removes your login if you have not joined a studio.",
+                    () => run(() => logout(true)),
+                  )
+                }
+              />
             </Card>
           )}
           {leave}

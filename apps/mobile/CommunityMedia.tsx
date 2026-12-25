@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { View, Image, Alert } from "react-native";
 import { Directory, Paths, File } from "expo-file-system";
 import * as Sharing from "expo-sharing";
@@ -22,16 +22,22 @@ export function CommunityMedia({
   detail,
   own,
   share,
+  invalidate,
 }: {
   s: Session;
   a: Asset;
   detail?: boolean;
   own?: boolean;
   share?: boolean;
+  invalidate?: (message: string) => void;
 }) {
   const [full, setFull] = useState(false),
     [uri, setUri] = useState(""),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [attempt, retry] = useState(0),
+    [sharing, setSharing] = useState(false),
+    transfer = useRef<AbortController | null>(null);
+  useEffect(() => () => transfer.current?.abort(), [s, a.id]);
   useEffect(() => {
     const controller = new AbortController();
     let f: File | undefined;
@@ -62,14 +68,24 @@ export function CommunityMedia({
     }
     load().catch((e) => {
       purge();
-      if (!controller.signal.aborted) setError(reason(e));
+      if (controller.signal.aborted) return;
+      if (
+        invalidate &&
+        (!(e instanceof Fault) || [401, 403, 404].includes(e.code))
+      )
+        invalidate(reason(e));
+      else setError(reason(e));
     });
     return () => {
       controller.abort();
       purge();
     };
-  }, [s, a.id, a.video, full]);
+  }, [s, a.id, a.video, full, attempt, invalidate]);
   async function send(card: boolean) {
+    if (transfer.current) return;
+    const controller = new AbortController();
+    transfer.current = controller;
+    setSharing(true);
     let f: File | undefined;
     try {
       f = temporary(s, uuid() + (a.video ? ".mp4" : ".jpg"));
@@ -78,13 +94,19 @@ export function CommunityMedia({
         "get",
         undefined,
         { "X-Clayday-id": a.id },
+        false,
+        controller.signal,
       );
+      if (controller.signal.aborted) return;
       await f.write(data);
+      if (controller.signal.aborted) return;
       s.guard();
       await Sharing.shareAsync(f.uri);
     } catch (e) {
-      Alert.alert("Unable to share", reason(e));
+      if (!controller.signal.aborted) Alert.alert("Unable to share", reason(e));
     } finally {
+      transfer.current = null;
+      setSharing(false);
       try {
         if (f?.exists) f.delete();
       } catch {
@@ -95,7 +117,16 @@ export function CommunityMedia({
   return (
     <View style={{ gap: 6 }}>
       {error ? (
-        <P>{error}</P>
+        <>
+          <P>{error}</P>
+          <B
+            title="Retry media"
+            on={() => {
+              setError("");
+              retry((n) => n + 1);
+            }}
+          />
+        </>
       ) : !uri ? (
         <P>Loading preview…</P>
       ) : full && a.video ? (
@@ -120,9 +151,12 @@ export function CommunityMedia({
           }}
         />
       )}
-      {detail && own && <B title="Export my file" on={() => send(false)} />}
+      {detail && own && (
+        <B disabled={sharing} title="Export my file" on={() => send(false)} />
+      )}
       {detail && share && !a.video && (
         <B
+          disabled={sharing}
           title="Share progress card"
           on={() =>
             ask(
