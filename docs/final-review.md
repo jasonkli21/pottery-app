@@ -2,7 +2,7 @@
 
 2026-12-26 · Reviewed clean branch `work` at `7a47c402099d57735624039a4f31216890ac20fe` (also remote main at intake, after Phase 2 review `db474a4`). Results below include the repairs committed with this report. API 1.3, schema 005, native version 1.3.0 build 3. Feature work is paused.
 
-**Keep hosted switches closed.** The free core remains intact. The independent review found failures the local purchase simulator and short media fixture missed, plus recovery paths that could be exhausted by routine use. Local fixes are verified within the boundaries below. No known outstanding critical or high defect in the tested paths. The deployment image, actual devices, integrations and operating procedures still require independent evidence.
+**Keep hosted switches closed.** The free core remains intact. The independent review found failures the local purchase simulator and short media fixture missed, plus recovery paths that could be exhausted by routine use. Local fixes are verified within the boundaries below. The first CI image failed the release security gate. Require new image evidence before any hosted use. The deployment image, actual devices, integrations and operating procedures still require independent evidence.
 
 | Decision | Verdict and scope |
 |---|---|
@@ -82,9 +82,15 @@ Linux amd64, 2 CPU quota, 8 GiB host allowance. Go 1.27.5, Node 24.22.3, pnpm 11
 | `make scan` | **BLOCKED live** by Forbidden from vuln.go.dev. `make scan GOVULNDB=file:///workspace/scratch/osv` uses an external scratch snapshot of 4,999 OSV files from golang/vulndb data/osv. govulncheck v1.11.0 found no reachable vulnerability there. pnpm audit at high found no known vulnerabilities. Gitleaks 8.30.0 directory scan found no leaks. Snapshot freshness is unproven. Repeat live in CI. |
 | Other checks | `go mod verify`, `node scripts/icon.mjs` with Git drift check, synthetic support generation with escaped operator and rejection of missing configuration, local Markdown destinations and `git diff --check`. No SDK dependency, generated artifact, migration or lockfile drift. |
 | GitHub Actions | Run 51898857845 on 3313d59 stopped at setup because the unprefixed Trivy action tag 0.33.1 could not resolve. Pinned the verified v0.36.0 commit with the same failure threshold. Check the latest Verify run before release. |
-| `docker build --tag clayday-local:check services/backend` | **BLOCKED.** Docker VFS exhausted the 7.9 GB filesystem registering the Go base layer. No final image. Trivy unavailable. Rerun the build and HIGH/CRITICAL scan in [clean CI](../.github/workflows/check.yml) on a larger runner before enabling media. |
+| `docker build --tag clayday-local:check services/backend` | **BLOCKED.** Docker VFS exhausted the 7.9 GB filesystem registering the Go base layer. No local final image. Remote evidence follows. |
 
-In the final run, ten concurrent local Explore requests on the 150-post fixture measured about 174 ms p50 and 208 ms p95 with race instrumentation. Seven rolled-back EXPLAIN ANALYZE probes ranged from 0.066 to 3.333 ms including a 950-row catalog, feed, thread, cleanup, aggregates and claim. These small warm fixtures cannot establish hosted latency, mobile memory, egress or sustained throughput. Catalog pages are live reads. Keep the 998-row creation cutoff and measure on a populated phone before revisiting virtualization or indexing.
+### Image review after the first push
+
+[Run 51898976950](https://github.com/jasonkli21/pottery-app/actions/runs/51898976950) on b44c4d1 passed verification, smoke, icon and Docker build. Trivy reported **89 HIGH and 3 CRITICAL** Debian 13 package findings with no fixed versions listed. Critical rows concerned libmbedcrypto16 (CVE-2026-115490 and CVE-2026-116375) and libxml2 (CVE-2026-6653). Scanner severity does not establish reachability. Reject that image.
+
+The revised final stage uses official Alpine 3.25 with distro-managed CA roots, FFmpeg and prlimit. This removes the previous Debian package set while keeping dependencies visible to the scanner. CI runs the clip regression inside the final nonroot image, without network, at 1 CPU and 1 GiB and retains the HIGH/CRITICAL failure gate even if that test fails. The local network denied Alpine package downloads. Check the [current Verify run](https://github.com/jasonkli21/pottery-app/actions/workflows/check.yml) for build, runtime and scan results. Distribution advisory coverage differs. Review transitive library versions, decoder compatibility, HEVC and maximum concurrent load separately before release.
+
+In the measured local run, ten concurrent local Explore requests on the 150-post fixture measured about 174 ms p50 and 208 ms p95 with race instrumentation. Seven rolled-back EXPLAIN ANALYZE probes ranged from 0.066 to 3.333 ms including a 950-row catalog, feed, thread, cleanup, aggregates and claim. These small warm fixtures cannot establish hosted latency, mobile memory, egress or sustained throughput. Catalog pages are live reads. Keep the 998-row creation cutoff and measure on a populated phone before revisiting virtualization or indexing.
 
 ## Device checks
 

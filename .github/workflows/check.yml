@@ -26,13 +26,23 @@ jobs:
       - run: make bootstrap verify smoke
       - run: node scripts/icon.mjs && git diff --exit-code -- apps/mobile/icon.png
       - run: docker build --tag clayday-local:check services/backend
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: clayday-local:check
-          severity: HIGH,CRITICAL
-          exit-code: "1"
+        id: image
+      - name: Exercise constrained media in the actual nonroot runtime
+        run: |
+          cd services/backend
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/decoder.test" .
+          chmod 755 "$RUNNER_TEMP/decoder.test"
+          docker run --rm --network none --cpus=1 --memory=1g --memory-swap=1g \
+            -v "$RUNNER_TEMP/decoder.test:/decoder.test:ro" --entrypoint /decoder.test \
+            clayday-local:check -test.v -test.run '^TestConstrainedClip$'
       - run: git diff --exit-code -- api/openapi.json apps/mobile/contract.ts
       - run: scripts/native-check
       - run: |
           go install github.com/zricethezav/gitleaks/v8@v8.30.0
           make scan
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        with:
+          image-ref: clayday-local:check
+          severity: HIGH,CRITICAL
+          exit-code: "1"
