@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { toggleSource, submission } from "../selection.ts";
 import assert from "node:assert/strict";
 import {
   instant,
@@ -78,4 +79,43 @@ test("files wait only for their own edit, including legacy queue order", () => {
   assert.equal(runnable(jobs, jobs[1], 0), false);
   assert.equal(runnable(jobs.slice(1), jobs[1], 0), true);
   assert.equal(runnable(jobs.slice(1), jobs[3], 0), false);
+});
+
+test("removing a process step keeps edited public text with the right photo and freezes retries", () => {
+  const entry = (id) => ({ id, rev: 2, body: { note: "private" } });
+  let change = {
+    op: "stable",
+    snapshot: { caption: "Process" },
+    sources: [{ id: "piece", rev: 1, media: [] }],
+  };
+  for (const id of ["one", "two", "three"]) {
+    change = { ...change, ...toggleSource(change, entry(id)) };
+    change = { ...change, ...toggleSource(change, entry(id), id + "-photo") };
+  }
+  assert.ok(!JSON.stringify(change).includes("private"));
+  Object.assign(change.snapshot, {
+    step1: "first",
+    step2: "second",
+    step3: "third",
+  });
+  change = {
+    ...change,
+    ...toggleSource(change, entry("two")),
+    cover: "three-photo",
+  };
+  assert.deepEqual(change.snapshot, {
+    caption: "Process",
+    step1: "first",
+    step2: "third",
+  });
+  assert.deepEqual(change.sources[2].media, ["three-photo"]);
+  const sent = submission(
+    change,
+    [{ id: "standalone" }],
+    [{ id: "three-photo" }],
+  );
+  assert.deepEqual(sent.uploads, ["standalone"]);
+  assert.equal(sent.cover, "three-photo");
+  assert.deepEqual(submission(sent, [], [undefined], true), sent);
+  assert.equal(submission(change, [], [undefined]).cover, undefined);
 });

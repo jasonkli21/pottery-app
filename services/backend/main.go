@@ -82,8 +82,42 @@ func (q *request) row(s string, a ...any) pgx.Row { return q.tx.QueryRow(q, s, a
 func (q *request) decode(v any) {
 	d := json.NewDecoder(http.MaxBytesReader(q.w, q.r.Body, 16384))
 	d.DisallowUnknownFields()
-	require(d.Decode(v) == nil)
-	require(d.Decode(new(any)) == io.EOF)
+	valid := d.Decode(v) == nil && d.Decode(new(any)) == io.EOF
+	q.chargeCommand(v, valid)
+	require(valid)
+}
+
+// These routes mix ordinary calls with protected actions. Classify the
+// bounded body once, outside any lock, before charging even failed attempts.
+func (q *request) chargeCommand(v any, valid bool) {
+	switch c := v.(type) {
+	case *socialChange:
+		if valid && safetyAction(c.Action) {
+			q.attempt(":safetyAttempts", 1200)
+		} else {
+			q.attempt(":communityJSON", 3000-1200-200-180)
+		}
+	case *discovery:
+		switch {
+		case valid && c.View == "export":
+			q.attempt(":socialExport", 180)
+		case valid && one(c.View, "mine|blocked"):
+			q.attempt(":manage", 200)
+		default:
+			q.attempt(":communityJSON", 3000-1200-200-180)
+		}
+	case *planCommand:
+		if valid && c.Action == "optOut" {
+			q.attempt(":withdrawConsent", 20)
+		} else {
+			q.attempt(":planActions", 60)
+		}
+	}
+}
+func (q *request) attempt(bucket string, max int) {
+	q.begin()
+	q.count(q.owner+bucket, max)
+	q.commit()
 }
 func (q *request) count(bucket string, max int) {
 	q.charge(bucket, 1, max)
@@ -200,17 +234,22 @@ func (q *request) identify() {
 		fail(403, "Account unavailable or deletion pending")
 	}
 	check(e)
-	if strings.HasPrefix(q.r.URL.Path, "/v1/community/") {
-		// Change and query charge separate safety/management budgets after decoding.
-		if q.r.URL.Path == "/v1/community/change" || q.r.URL.Path == "/v1/community/query" {
-			// Include invalid payloads without consuming ordinary browse/media quota.
-			q.count(q.owner+":communityJSON", 3000)
-		} else {
-			q.count("communityAttempts", 50000)
-			q.count(q.owner+":community", 1000)
-		}
-	} else {
-		q.count(q.owner+":requests", 4000)
+	// Partition the existing daily envelopes. In particular, a browse storm
+	// cannot strand the owner without a way to export data or withdraw consent.
+	switch q.r.Method + " " + q.r.URL.Path {
+	case "POST /v1/community/change", "POST /v1/community/query", "POST /v1/plan":
+		// Charged in decode after releasing this transaction.
+	case "GET /v1/export", "GET /v1/plan":
+		q.count(q.owner+":export", 120)
+	case "GET /v1/community/media", "GET /v1/community/card", "POST /v1/community/stage":
+		q.count("communityAttempts", 50000)
+		q.count(q.owner+":community", 1000)
+	case "GET /v1/me":
+		// Leave the last twenty ordinary calls for reopening Settings after
+		// a restart, even when catalog refresh is rate limited.
+		q.count(q.owner+":requests", 3800)
+	default:
+		q.count(q.owner+":requests", 3780)
 	}
 	q.commit()
 }

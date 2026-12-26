@@ -13,7 +13,13 @@ const key =
   Platform.OS === "ios"
     ? process.env.EXPO_PUBLIC_RC_IOS
     : process.env.EXPO_PUBLIC_RC_ANDROID;
-type Offer = { cycle: string; price: string; sku: string; at: number };
+type Offer = {
+  identity: string;
+  cycle: string;
+  price: string;
+  sku: string;
+  at: number;
+};
 let queue = Promise.resolve(),
   owner: Session | undefined;
 function serial<T>(fn: () => Promise<T>) {
@@ -42,9 +48,14 @@ export async function store(
   s: Session,
   action: "restore" | "offers" | "buy",
   choice?: Offer,
+  stillHere: () => boolean = () => true,
 ) {
   return serial(async () => {
-    guard(s);
+    const ready = () => {
+      guard(s);
+      if (!stillHere() || AppState.currentState !== "active") throw Error();
+    };
+    ready();
     const { identity, plan } = await s.request("/v1/plan", "post", {
       action: "identify",
     });
@@ -56,7 +67,7 @@ export async function store(
     )
       throw Error();
     const { default: rc } = await import("react-native-purchases");
-    guard(s);
+    ready();
     rc.setLogHandler(() => {});
     if (!(await rc.isConfigured())) {
       guard(s);
@@ -76,7 +87,7 @@ export async function store(
     owner = s;
     if ((await rc.getAppUserID()) !== identity || (await rc.isAnonymous()))
       throw Error();
-    guard(s);
+    ready();
     if (action === "restore") {
       await rc.restorePurchases();
       guard(s);
@@ -96,15 +107,22 @@ export async function store(
         !product ||
         product.identifier !== sku ||
         !product.priceString ||
+        !Number.isFinite(product.price) ||
         product.price <= 0 ||
         product.introPrice ||
         product.subscriptionPeriod !== (i ? "P1Y" : "P1M") ||
         (Platform.OS === "android" && !product.defaultOption?.isBasePlan)
       )
         throw Error();
-      return { sku, price: product.priceString, cycle, at: Date.now() };
+      return {
+        identity,
+        sku,
+        price: product.priceString,
+        cycle,
+        at: Date.now(),
+      };
     });
-    guard(s);
+    ready();
     if (action === "offers") {
       if (plan.state !== "ended" || plan.pending) {
         await s.request("/v1/plan", "post", { action: "refresh" });
@@ -118,7 +136,7 @@ export async function store(
     if (
       index < 0 ||
       !choice ||
-      Date.now() - choice.at > 120000 ||
+      choice.identity !== identity ||
       plan.pending ||
       plan.pro ||
       plan.state !== "ended" ||
@@ -126,16 +144,32 @@ export async function store(
     )
       throw Error();
     const fresh = await s.request("/v1/plan");
-    guard(s);
+    // Offer retrieval and the server round trip can outlive the confirmation,
+    // the screen, or the SDK login. Check again at the point of store handoff.
+    const sdkID = await rc.getAppUserID();
+    ready();
+    const age = Date.now() - choice.at;
     if (
+      sdkID !== identity ||
+      age < 0 ||
+      age >= 120000 ||
+      !fresh.plan.sync ||
+      fresh.plan.synthetic ||
+      fresh.plan.pro ||
       !fresh.plan.sales ||
       fresh.plan.pending ||
-      fresh.plan.state !== "ended" ||
-      AppState.currentState !== "active"
+      fresh.plan.state !== "ended"
     )
       throw Error();
     s.write("storePending", true);
-    await rc.purchasePackage(packages[index]!);
+    try {
+      await rc.purchasePackage(packages[index]!);
+    } catch (e) {
+      // Only a cancellation from this purchase may clear its pending marker.
+      guard(s);
+      if ((e as { code?: string }).code === "1") s.write("storePending", false);
+      throw e;
+    }
     guard(s);
     return [];
   });
@@ -170,10 +204,20 @@ export function Plan({
   const [offers, setOffers] = useState<Offer[]>([]),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false),
-    lock = useRef(false);
+    lock = useRef(false),
+    generation = useRef(0);
   useEffect(() => {
-    const sub = AppState.addEventListener("change", () => setOffers([]));
-    return () => sub.remove();
+    const invalidate = () => {
+      generation.current++;
+    };
+    const sub = AppState.addEventListener("change", () => {
+      invalidate();
+      setOffers([]);
+    });
+    return () => {
+      invalidate();
+      sub.remove();
+    };
   }, []);
   useEffect(() => {
     if (offers.length) {
@@ -184,15 +228,21 @@ export function Plan({
   const act = async (
     action: Types["PlanAction"]["action"] | "offers" | "buy" | "restore",
     offer?: Offer,
+    confirmed = generation.current,
   ) => {
-    if (lock.current) return;
+    if (lock.current || confirmed !== generation.current) return;
     lock.current = true;
     setBusy(true);
     setMessage("");
     setOffers([]);
     try {
       if (action === "offers" || action === "buy" || action === "restore") {
-        const list = await store(s, action, offer);
+        const list = await store(
+          s,
+          action,
+          offer,
+          () => generation.current === confirmed,
+        );
         s.guard();
         if (action === "offers") {
           setOffers(list);
@@ -215,13 +265,12 @@ export function Plan({
           ? "Deferred. No access change."
           : a.startsWith("opt")
             ? "Preference saved."
-            : "Verification requested. Check status again after the next worker run. Do not purchase twice.",
+            : "Checking with the store. Use Check status in a few minutes. Do not buy again.",
       );
     } catch (e) {
       if (s.stop.signal.aborted) return;
       const code = (e as { code?: string }).code;
       if (action === "buy" && code === "1") {
-        s.write("storePending", false);
         setMessage("Purchase canceled.");
       } else if (action === "buy" || action === "restore") {
         setMessage(
@@ -337,14 +386,15 @@ export function Plan({
                   key={o.sku}
                   disabled={busy}
                   title={"Subscribe · " + o.price + " / " + o.cycle}
-                  on={() =>
+                  on={() => {
+                    const confirmed = generation.current;
                     ask(
                       "Confirm auto-renewal",
                       o.price + " every " + o.cycle + " until canceled.",
-                      () => void act("buy", o),
+                      () => void act("buy", o, confirmed),
                       "Subscribe",
-                    )
-                  }
+                    );
+                  }}
                 />
               ))}
             <B
@@ -362,7 +412,14 @@ export function Plan({
             />
           </>
         )}
-        {busy && <P>Contacting service…</P>} {!!message && <P>{message}</P>}
+        {busy && <P>Contacting service…</P>}
+        {!!message && <P>{message}</P>}
+        {p.state === "review" && (
+          <P>
+            Store identity needs review. Contact support with your original
+            account before trying again.
+          </P>
+        )}
         <Manage />
         <B title="Support & feedback" on={support} />
         <B title="Return to studio" on={close} />

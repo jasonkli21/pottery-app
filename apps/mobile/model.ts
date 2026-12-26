@@ -144,9 +144,18 @@ export function normalizeWeight(value?: string) {
   const grams =
     Number(match[1]) *
     { kg: 1000, g: 1, oz: 28.349523125, lb: 453.59237 }[unit];
-  return grams > 0 && grams < 1e7
+  return grams >= 0.05 && grams < 1e7
     ? value + " (≈ " + Number(grams.toFixed(1)) + " g)"
     : value;
+}
+// Older journals can contain free-form outcomes. Keep the original on the
+// record but count each result once, including unclassified observations.
+export function outcomeOf(r: Row) {
+  return (
+    ["Success", "Mixed", "Failure"].find(
+      (x) => x.toLowerCase() === r.body.outcome?.trim().toLowerCase(),
+    ) || "Unknown"
+  );
 }
 export function history(rows: Row[], filters: Body, days: number, now: number) {
   return rows.filter(
@@ -156,7 +165,7 @@ export function history(rows: Row[], filters: Body, days: number, now: number) {
       (!days || Date.parse(r.created) >= now - days * 86400000) &&
       Object.entries(filters).every(([k, v]) => {
         if (!v) return true;
-        if (k === "outcome") return (r.body.outcome || "Unknown") === v;
+        if (k === "outcome") return outcomeOf(r) === v;
         return r.body[k as keyof Body]
           ?.toLowerCase()
           .includes(v.trim().toLowerCase());
@@ -183,7 +192,7 @@ export function intervals(
     if (
       r.kind !== "piece" ||
       ["Failed", "Abandoned"].includes(r.body.stage || "") ||
-      r.body.outcome === "Failure"
+      outcomeOf(r) === "Failure"
     )
       continue;
     const events = (byPiece.get(r.id) || []).sort(

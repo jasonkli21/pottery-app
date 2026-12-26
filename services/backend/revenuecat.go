@@ -230,8 +230,12 @@ func (q *request) webhook() {
 	ids = append(append(ids, a.From...), a.To...)
 	require(len(ids) <= 12)
 	known := []string{}
+	ambiguous := one(a.Type, "TRANSFER|SUBSCRIBER_ALIAS")
 	for _, id := range ids {
 		if uuid.MatchString(id) {
+			if len(known) > 0 && known[0] != id {
+				ambiguous = true
+			}
 			known = append(known, id)
 		}
 	}
@@ -253,7 +257,7 @@ func (q *request) webhook() {
 	if tag.RowsAffected() == 0 {
 		return
 	}
-	ambiguous := len(owners) > 1 || one(a.Type, "TRANSFER|SUBSCRIBER_ALIAS")
+	// Even a retired customer UUID can signal an ownership conflict.
 	for _, owner := range owners {
 		q.exec(`update billing set generation=generation+1,hold=hold or $2,due=case when failures=0 then clock_timestamp() else due end where owner=$1`, owner, ambiguous)
 	}

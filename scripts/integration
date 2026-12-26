@@ -17,7 +17,10 @@ psql -Xv ON_ERROR_STOP=1 clayday_test \
   -c "insert into account(subject) values('fixture-reporter')" \
   -c "insert into publication(owner,kind,handle,snapshot,state) select id,'profile','upgrade','{}','live' from account where subject='fixture-upgrade'" \
   -c "insert into complaint(owner,target,rev,reason) select a.id,p.id,p.rev,'spam' from account a,publication p where a.subject='fixture-reporter'" \
-  -f migrations/004.sql -f migrations/005.sql >/dev/null
+  -f migrations/004.sql -f ../../scripts/upgrade-fixture.sql -f migrations/005.sql >/dev/null
+test "$(psql -XAt clayday_test -c "select count(*) from pin f join asset a on (a.owner,a.id)=(f.owner,f.source) join publication p on p.id=f.pub where a.target is null and a.cleanup is null and a.status='ready' and p.state='withdrawn'")" = 1
+test "$(psql -XAt clayday_test -c "select (select count(*) from account where state<>'active')=2 and exists(select from publication where state='pending') and exists(select from record where due is not null) and (select sum(bytes) from asset)=300 and (select n from counter where bucket='ingress')=12")" = t
+psql -Xv ON_ERROR_STOP=1 clayday_test -c "delete from publication where kind='post'; delete from account where state<>'active'; delete from counter" >/dev/null
 test "$(psql -XAt clayday_test -c "select count(*) from complaint where maker=target and reported_id=target")" = 1
 psql -Xv ON_ERROR_STOP=1 clayday_test -c "delete from account where subject='fixture-reporter'" >/dev/null
 psql -Xv ON_ERROR_STOP=1 clayday_test -c "delete from asset where owner=(select id from account where subject='fixture-upgrade')" >/dev/null
@@ -30,17 +33,19 @@ psql -Xv ON_ERROR_STOP=1 -d clayday_test -f ../../scripts/workload.sql
 pg_dump -Fc clayday_test > "$dir/test.dump"
 createdb restored
 pg_restore -e --no-owner --no-acl -d restored "$dir/test.dump"
-psql -Xv ON_ERROR_STOP=1 restored -f ../../infra/grants.sql -c "grant select,insert,update on sandbox_purchase to clayday_api; grant select on sandbox_purchase to clayday_worker" >/dev/null
+psql -Xv ON_ERROR_STOP=1 restored -f ../../infra/grants.sql >/dev/null
 test "$(psql -XAt restored -c "select not has_function_privilege('clayday_api','decide(uuid,uuid,int,text,text)','execute') and not has_table_privilege('clayday_moderator','record','select') and has_function_privilege('clayday_moderator','preview_pair(uuid)','execute')")" = t
 test "$(psql -XAt restored -c "select count(*) from edge where kind='block'")" = 1
 test "$(psql -XAt restored -c "select count(*) from review_inbox where reports is not null")" = 1
 test "$(psql -XAt restored -c "select count(*) from record where kind='piece'")" = 2
 test "$(psql -XAt restored -c "select count(*) from record r left join record p on (r.owner,r.parent)=(p.owner,p.id) where r.parent is not null and p.id is null")" = 0
-test "$(psql -XAt restored -c "select max(version) from schema_version")" = 5
+test "$(psql -XAt restored -c "select array_agg(version order by version) from schema_version")" = '{1,2,3,4,5}'
 test "$(psql -XAt restored -c "select count(*) from asset where status='ready' and content_hash is not null and poster_hash is not null")" = 1
 test "$(psql -XAt restored -c "select count(*) from publication where kind='post' and state='pending'")" = 1
 test "$(psql -XAt restored -c "select count(*)>0 from review_log")" = t
 test "$(psql -XAt restored -c "select not has_table_privilege('clayday_moderator','billing','select') and not has_column_privilege('clayday_api','billing','state','update') and not has_table_privilege('clayday_report','milestone','select') and not has_table_privilege('clayday_api','studio_report','select') and has_table_privilege('clayday_report','studio_report','select')")" = t
 psql -Xv ON_ERROR_STOP=1 restored -c 'set role clayday_report' -f ../../scripts/report.sql
+test "$(psql -XAt restored -c "select not has_column_privilege('clayday_api','provider_cleanup','customer','select') and not has_column_privilege('clayday_api','provider_cleanup','scope','select') and not has_table_privilege('clayday_api','sandbox_purchase','select,insert,update,delete') and not has_table_privilege('clayday_worker','sandbox_purchase','select')")" = t
+psql -Xv ON_ERROR_STOP=1 restored -c 'set role clayday_api' -c 'select count(requested) from provider_cleanup' >/dev/null
 test "$(psql -XAt restored -c "select count(*) from billing join preference using(owner) where consent and scope='local'")" = 1
 echo "Disposable restore verified"

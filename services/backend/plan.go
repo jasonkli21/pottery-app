@@ -113,12 +113,15 @@ type plan struct {
 func (q *request) policy() plan {
 	p := plan{Limit: quota, State: "free", Sales: q.sales, Sync: q.syncPlans, Metrics: q.metrics, Synthetic: q.local}
 	var hold bool
-	check(q.row(`select coalesce(b.state,'free'),b.checked,b.valid_until,coalesce(b.hold,false),
+	check(q.row(`select coalesce(b.state,'free'),b.checked,b.valid_until,coalesce(b.hold or b.scope<>$2,false),
  coalesce(b.failures>0 or b.due<=clock_timestamp() or b.lease is not null,false),coalesce(c.consent,false),coalesce(c.rev,0)
- from account a left join billing b on b.owner=a.id and b.scope=$2 left join preference c on c.owner=a.id where a.id=$1 and a.state='active'`, q.owner, q.scope).Scan(&p.State, &p.Checked, &p.Until, &hold, &p.Pending, &p.Consent, &p.Revision))
+ from account a left join billing b on b.owner=a.id left join preference c on c.owner=a.id where a.id=$1 and a.state='active'`, q.owner, q.scope).Scan(&p.State, &p.Checked, &p.Until, &hold, &p.Pending, &p.Consent, &p.Revision))
 	now := q.now()
 	if hold {
+		// Never present an old project mapping as a new customer or leak its
+		// verification dates. Recovery requires operator reconciliation.
 		p.State = "review"
+		p.Checked, p.Until, p.Pending = nil, nil, false
 		p.Sales = false
 		p.Sync = false
 	} else if one(p.State, "active|grace|nonrenewing") {
@@ -140,12 +143,15 @@ func (q *request) requirePro() {
 		fail(409, "Pro verification required. Your saved work remains available.")
 	}
 }
+
+type planCommand struct {
+	Action string
+	Rev    *int
+	Op     string
+}
+
 func (q *request) planAction() any {
-	var a struct {
-		Action string
-		Rev    *int
-		Op     string
-	}
+	var a planCommand
 	q.decode(&a)
 	q.begin()
 	defer q.finish()
@@ -174,7 +180,7 @@ func (q *request) planAction() any {
 	q.count(q.owner+":refresh", 40)
 	if !q.local {
 		var blocked bool
-		check(q.row("select not exists(select from billing where owner=$1) and (select count(*) from provider_cleanup)>=50", q.owner).Scan(&blocked))
+		check(q.row("select not exists(select from billing where owner=$1) and (select count(requested) from provider_cleanup)>=50", q.owner).Scan(&blocked))
 		if blocked {
 			fail(503, "New billing accounts paused")
 		}

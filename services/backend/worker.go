@@ -223,7 +223,15 @@ order by r.due limit 50 for share of r,d,a skip locked on conflict do nothing`, 
 	q.commit()
 	for i := 0; i < 6 && q.deliver(); i++ {
 	}
-	for i := 0; i < 10 && q.clean(); i++ {
+	// Each object may take two four-second deletes. Do not let a storage
+	// outage consume the remaining tick and starve subscription verification.
+	for i := 0; i < 10; i++ {
+		if end, ok := q.Deadline(); ok && time.Until(end) < 17*time.Second {
+			break
+		}
+		if !q.clean() {
+			break
+		}
 	}
 	var due, expired, failed int
 	check(q.db.QueryRow(q, "select (select count(*) from delivery where wake<now()),(select count(*) from asset where cleanup<now()),(select count(*) from delivery where state='failed')").Scan(&due, &expired, &failed))

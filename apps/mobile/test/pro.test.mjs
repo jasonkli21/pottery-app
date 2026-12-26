@@ -44,6 +44,15 @@ test("owner catalog filters, missing observations, explicit units and stale plan
   assert.deepEqual(history([r], {}, 1, now), []);
   assert.equal(normalizeWeight("2 lb"), "2 lb (≈ 907.2 g)");
   assert.equal(normalizeWeight("2"), "2");
+  assert.equal(normalizeWeight("0.001 g"), "0.001 g");
+  const legacy = { ...r, body: { outcome: " failure " } };
+  const other = { ...r, body: { outcome: "uncategorized" } };
+  assert.deepEqual(history([legacy, other], { outcome: "Unknown" }, 0, now), [
+    other,
+  ]);
+  assert.deepEqual(history([legacy, other], { outcome: "Failure" }, 0, now), [
+    legacy,
+  ]);
   const p = { pro: true, checked: at(0), until: at(48) };
   assert.ok(entitled(p, start));
   assert.ok(!entitled(p, start + 86400000));

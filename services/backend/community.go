@@ -83,9 +83,9 @@ func (q *request) browse() any {
 		require(e == nil && v > 0)
 		before = v
 	}
-	q.begin()
 	own := one(d.View, "mine|export|blocked")
 	if !own {
+		q.begin()
 		q.count("communityAttempts", 50000)
 		q.count(q.owner+":community", 1000)
 		if !socialOpen() {
@@ -93,16 +93,10 @@ func (q *request) browse() any {
 		}
 		q.count(q.owner+":browse", 300)
 		q.count("browse", 6000)
-	} else {
-		if d.View == "export" {
-			q.count(q.owner+":socialExport", 180)
-		} else {
-			q.count(q.owner+":manage", 200)
-		}
+		// Release shared quota rows before discovery work. Slow queries
+		// never roll back their read budget.
+		q.commit()
 	}
-	// Release shared quota rows before discovery work. Recheck active state
-	// after charging. Slow requests never roll back their read budget.
-	q.commit()
 	q.begin()
 	defer q.finish()
 	q.exec("set local statement_timeout='3s'")
@@ -208,20 +202,20 @@ func (c *socialChange) validate(kind string) {
 		require(c.Snapshot["caption"] != "")
 	}
 }
+func safetyAction(action string) bool {
+	return one(action, "withdraw|delete|report|block|unblock")
+}
+
 func (q *request) socialChange() {
 	c := socialChange{Rev: -1}
 	q.decode(&c)
 	require(uuid.MatchString(c.Op) && c.Rev >= 0 && (c.ID == "" || uuid.MatchString(c.ID)) && len(c.Sources) <= 7 && len(c.Uploads) <= 10)
 	raw, _ := json.Marshal(c)
 	digest := sha256.Sum256(append([]byte("social:"), raw...))
-	q.begin()
-	safety := one(c.Action, "withdraw|delete|report|block|unblock")
-	if safety {
-		q.count(q.owner+":safetyAttempts", 1200)
-	} else {
-		q.count(q.owner+":socialAttempts", 700)
+	safety := safetyAction(c.Action)
+	if !safety {
+		q.attempt(":socialAttempts", 700)
 	}
-	q.commit()
 	q.begin()
 	defer q.finish()
 	q.socialLock()

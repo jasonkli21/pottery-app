@@ -1,4 +1,4 @@
--- Execute once as schema owner, after creating the named non-owner login roles.
+-- Apply as schema owner after migrations, role creation and each no-ACL restore.
 begin;
 revoke create on schema public from public;
 -- A restore without ACLs resets function permissions to PostgreSQL defaults.
@@ -31,7 +31,8 @@ grant select on review_inbox to clayday_moderator;
 grant execute on function preview_pair(uuid) to clayday_moderator;
 grant select,insert(owner,scope),update(generation,due,hold) on billing to clayday_api;
 grant select,update(state,product,valid_until,checked,generation,lease,due,failures) on billing to clayday_worker;
-grant insert on provider_cleanup to clayday_api;
+-- Allow the admission count without exposing past customer IDs or project scopes.
+grant insert,select(requested) on provider_cleanup to clayday_api;
 grant insert,select on billing_hint to clayday_api;
 grant select,delete on billing_hint to clayday_worker;
 grant select,insert,update on preference to clayday_api;

@@ -6,7 +6,6 @@ import {
   BackHandler,
   View,
   Text,
-  Pressable,
 } from "react-native";
 import { File } from "expo-file-system";
 import * as N from "expo-notifications";
@@ -18,27 +17,14 @@ import {
   signOut,
 } from "firebase/auth";
 import { Session, auth, reason, demo, Fault } from "./session";
+import { B, Card, Field, H, Label, P, Page, RowBox, ask, TabBar } from "./ui";
 import {
-  B,
-  Card,
-  Choice,
-  Field,
-  H,
-  Label,
-  P,
-  Page,
-  RowBox,
-  ask,
-  clay,
-  sage,
-} from "./ui";
-import {
+  type Change,
   type Row,
   type Types,
   type Draft,
   type Job,
   type Body,
-  search,
   runnable,
   snooze,
   suggested,
@@ -50,10 +36,8 @@ import Community, { startProcess } from "./Community";
 import { Plan, Manage, disconnect } from "./Plan";
 import { Apply, Story, Insights, Nudge } from "./Pro";
 import { entitled } from "./model";
-const tabs = ["Today", "Studio", "Capture", "Journal", "Community"];
+import { Catalog, Compare, latest, initialCatalog } from "./Catalog";
 const when = (s: string) => new Date(s).toLocaleString();
-const latest = (a: Row, b: Row) =>
-  Date.parse(b.updated) - Date.parse(a.updated) || a.id.localeCompare(b.id);
 const summary = (r: Row) =>
   [
     r.body.stage,
@@ -82,12 +66,11 @@ export default function Studio({ s, exit, support }: Props) {
       Types["Weather"] & { profileRev: number }
     >(),
     [pair, setPair] = useState<string[]>([]),
-    [query, setQuery] = useState(""),
-    [sort, setSort] = useState("Recent"),
-    [archive, setArchive] = useState(false),
+    [studio, setStudio] = useState(initialCatalog),
+    [journal, setJournal] = useState(initialCatalog),
     [limit, setLimit] = useState(12),
-    [filters, setFilters] = useState<Body>({}),
-    [advanced, setAdvanced] = useState(false),
+    [origin, setOrigin] = useState("Studio"),
+    [compareFrom, setCompareFrom] = useState("Journal"),
     [inflight, setInflight] = useState(""),
     [pending, setPending] = useState(false);
 
@@ -97,24 +80,12 @@ export default function Studio({ s, exit, support }: Props) {
       if (!s.beginRefresh()) return;
       try {
         const m = await s.request("/v1/me");
-        if (
-          s.read<Types["Me"] | null>("me", null)?.id &&
-          s.read<Types["Me"] | null>("me", null)?.id !== m.id
-        )
-          throw new Fault(
-            403,
-            "Account changed. Sign out to clear local data.",
-          );
-        s.write("blocked", false);
-        s.write("me", m);
-        if (m.plan?.pro && s.read("storePending", false))
-          s.write("storePending", false);
+        s.bind(m);
         setMe(m);
-        s.setPaused(false);
         await s.drain();
         if (s.read("uploaded", false)) {
           const updated = await s.request("/v1/me");
-          s.write("me", updated);
+          s.bind(updated);
           setMe(updated);
           s.write("uploaded", false);
         }
@@ -127,16 +98,18 @@ export default function Studio({ s, exit, support }: Props) {
       } catch (e) {
         if (e instanceof Fault && [401, 403].includes(e.code)) {
           if (s.stop.signal.aborted) return;
-          s.setPaused(true);
           disconnect(s);
-          // Preserve the owner binding and pending work, but do not reopen revoked cached views.
-          s.write("blocked", true);
-          const bound = s.read<Types["Me"] | null>("me", null);
-          if (bound) s.write("me", { id: bound.id });
-          s.write("rows", []);
           setWeather(undefined);
           setRows([]);
           setMe(null);
+          try {
+            s.block();
+          } catch {
+            Alert.alert(
+              "Storage unavailable",
+              "Local data may remain. Free space and sign out before sharing this device.",
+            );
+          }
         }
         if (s.stop.signal.aborted) return;
         s.failedRefresh(e instanceof Fault ? e.code : 0);
@@ -198,8 +171,10 @@ export default function Studio({ s, exit, support }: Props) {
       .filter((x) => x.kind === "entry")
       .flatMap((x) => x.media),
   ];
-  const cover = (r: Row) =>
-    media(r).find((a) => a.id === r.body.cover) || media(r)[0];
+  const cover = (r: Row) => {
+    const files = media(r);
+    return files.find((a) => a.id === r.body.cover) || files[0];
+  };
   const tasks = rows
     .filter((r) => r.kind === "task" && r.body.status === "open")
     .sort((a, b) => Date.parse(a.body.due!) - Date.parse(b.body.due!));
@@ -228,31 +203,47 @@ export default function Studio({ s, exit, support }: Props) {
       setScreen("Capture");
       return;
     }
-    update(draft || d);
-    setScreen("Capture");
+    if (update(draft || d)) setScreen("Capture");
   }
   function go(tab: string) {
-    if (tab === "Capture" && !draft) update(fresh("piece"));
+    if (tab === "Capture" && !draft && !update(fresh("piece"))) return;
     setScreen(tab);
     setLimit(12);
-    setQuery("");
-    setFilters({});
-    setArchive(false);
   }
   function detail(r: Row) {
+    setOrigin(
+      ["Studio", "Journal", "Today"].includes(screen)
+        ? screen
+        : r.kind === "piece"
+          ? "Studio"
+          : "Journal",
+    );
     setSelected(r.id);
     setScreen("Journey");
   }
+  const parentScreen =
+    screen === "Journey"
+      ? origin
+      : screen === "Story" ||
+          screen === "Apply" ||
+          (screen === "Timer" && current)
+        ? "Journey"
+        : screen === "History"
+          ? "Journal"
+          : screen === "Compare"
+            ? compareFrom
+            : "Today";
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (screen === "Today") return false;
-      setScreen(screen === "Journey" ? "Studio" : "Today");
+      setScreen(parentScreen);
       return true;
     });
     return () => sub.remove();
-  }, [screen]);
+  }, [screen, parentScreen]);
   async function run(action: () => Promise<void>) {
-    if (pending) return;
+    if (s.actionBusy || s.stop.signal.aborted) return;
+    s.setActionBusy(true);
     setPending(true);
     try {
       await action();
@@ -260,6 +251,7 @@ export default function Studio({ s, exit, support }: Props) {
       Alert.alert("Could not finish", reason(e));
       void refresh();
     } finally {
+      s.setActionBusy(false);
       setPending(false);
     }
   }
@@ -277,7 +269,7 @@ export default function Studio({ s, exit, support }: Props) {
   }
   function save(d: Draft) {
     if (d.kind === "profile") setWeather(undefined);
-    if (!s.read("draft", null)) return;
+    if (s.read<Draft | null>("draft", null)?.id !== d.id) return;
     try {
       s.enqueue(d);
     } catch {
@@ -323,12 +315,20 @@ export default function Studio({ s, exit, support }: Props) {
       body: c.body || {},
       files,
     };
-    s.recover(
-      d,
-      jobs
-        .filter((x) => x.id === j.id || x.dependsOn === j.id)
-        .map((x) => x.id),
-    );
+    try {
+      s.recover(
+        d,
+        jobs
+          .filter((x) => x.id === j.id || x.dependsOn === j.id)
+          .map((x) => x.id),
+      );
+    } catch {
+      Alert.alert(
+        "Could not reopen",
+        "Your queued work remains on this device. Free space and try again.",
+      );
+      return;
+    }
     setDraft(d);
     setScreen("Capture");
   }
@@ -354,7 +354,6 @@ export default function Studio({ s, exit, support }: Props) {
     }
     try {
       s.purge();
-      cache(s).delete();
     } catch {
       Alert.alert(
         "Some app cache could not be cleared. Clear device app data before sharing this device.",
@@ -364,8 +363,13 @@ export default function Studio({ s, exit, support }: Props) {
       N.cancelAllScheduledNotificationsAsync(),
       N.dismissAllNotificationsAsync(),
     ]);
-    if (auth) await signOut(auth);
-    exit();
+    try {
+      if (auth) await signOut(auth);
+    } finally {
+      // The account may already be deleted. Do not leave a stopped session
+      // displaying journal data when the native sign-out fails.
+      exit();
+    }
   }
   const leave = (
     <B
@@ -452,7 +456,7 @@ export default function Studio({ s, exit, support }: Props) {
     const a = cover(r);
     return (
       <Card key={r.id}>
-        {a && <Media s={s} a={a} small />}
+        {a && <Media key={a.id} s={s} a={a} small />}
         <Label>
           {names[r.kind]} · {when(r.updated)}
         </Label>
@@ -462,17 +466,26 @@ export default function Studio({ s, exit, support }: Props) {
           <P>{(r.body.lesson || r.body.note)?.slice(0, 170)}</P>
         )}
         <RowBox>
-          <B title="View" active on={() => detail(r)} />
+          <B
+            title="View"
+            label={"View " + r.body.title}
+            active
+            on={() => detail(r)}
+          />
           {["test", "piece"].includes(r.kind) && (
             <B
               title={pair.includes(r.id) ? "Selected" : "Compare"}
               active={pair.includes(r.id)}
+              selected={pair.includes(r.id)}
               on={() => {
                 const next = pair.includes(r.id)
                   ? pair.filter((i) => i !== r.id)
                   : [...pair.slice(-1), r.id];
                 setPair(next);
-                if (next.length === 2) setScreen("Compare");
+                if (next.length === 2) {
+                  setCompareFrom(screen);
+                  setScreen("Compare");
+                }
               }}
             />
           )}
@@ -583,7 +596,7 @@ export default function Studio({ s, exit, support }: Props) {
       <>
         <H>{r.body.title || names[r.kind]}</H>
         {linked && open(linked)}
-        {r.kind === "preset" && (
+        {(pro || me?.plan?.sales) && r.kind === "preset" && (
           <B
             title="Duplicate workflow · Pro"
             on={() =>
@@ -595,18 +608,6 @@ export default function Studio({ s, exit, support }: Props) {
                 : go("Plan")
             }
           />
-        )}
-        {r.kind === "piece" && (
-          <RowBox>
-            <B
-              title="Apply workflow · Pro"
-              on={() => go(pro ? "Apply" : "Plan")}
-            />
-            <B
-              title="Photo story · Pro"
-              on={() => go(pro ? "Story" : "Plan")}
-            />
-          </RowBox>
         )}
         {r.kind === "piece" && (
           <>
@@ -644,9 +645,21 @@ export default function Studio({ s, exit, support }: Props) {
                 {k} · {v}
               </P>
             ))}
-          {actions(r)}
           {assets(r)}
+          {actions(r)}
         </Card>
+        {(pro || me?.plan?.sales) && r.kind === "piece" && (
+          <RowBox>
+            <B
+              title="Apply workflow · Pro"
+              on={() => go(pro ? "Apply" : "Plan")}
+            />
+            <B
+              title="Photo story · Pro"
+              on={() => go(pro ? "Story" : "Plan")}
+            />
+          </RowBox>
+        )}
         {media(r).length > 1 && <BeforeAfter s={s} files={media(r)} />}
         {r.kind === "piece" && (
           <>
@@ -688,138 +701,10 @@ export default function Studio({ s, exit, support }: Props) {
       </>
     );
   }
-  function catalog() {
-    const studio = screen === "Studio";
-    const all = rows.filter((r) =>
-      studio
-        ? r.kind === "piece" && (r.body.archive === "yes") === archive
-        : ["test", "glaze", "clay", "preset"].includes(r.kind),
-    );
-    const matches = all.filter(
-      (r) =>
-        search(r, query) &&
-        Object.entries(filters).every(
-          ([k, v]) =>
-            !v ||
-            r.body[k as keyof Body]?.toLowerCase().includes(v.toLowerCase()),
-        ),
-    );
-    matches.sort((a, b) =>
-      sort === "Created"
-        ? Date.parse(b.created) - Date.parse(a.created)
-        : sort === "Name"
-          ? a.body.title!.localeCompare(b.body.title!)
-          : sort === "Stage"
-            ? (a.body.stage || "").localeCompare(b.body.stage || "")
-            : latest(a, b),
-    );
-    return (
-      <>
-        <H>{screen}</H>
-        {!studio && (
-          <RowBox>
-            <B
-              title="+ Workflow · Pro"
-              on={() => (pro ? edit(fresh("preset")) : go("Plan"))}
-            />
-            <B title="History · Pro" on={() => go(pro ? "History" : "Plan")} />
-          </RowBox>
-        )}
-        {!studio && (
-          <RowBox>
-            {(["test", "clay", "glaze"] as const).map((k) => (
-              <B
-                key={k}
-                active={k === "test"}
-                title={"+ " + names[k]}
-                on={() => edit(fresh(k))}
-              />
-            ))}
-          </RowBox>
-        )}
-        <Field
-          label={
-            studio ? "Search pieces" : "Search tests, materials and lessons"
-          }
-          v={query}
-          set={setQuery}
-        />
-        <RowBox>
-          <B
-            title="Filters & sort"
-            active={advanced}
-            on={() => setAdvanced(!advanced)}
-          />
-          {studio && (
-            <B
-              title="Archived"
-              active={archive}
-              on={() => setArchive(!archive)}
-            />
-          )}
-          <B
-            title="Reset"
-            on={() => {
-              setFilters({});
-              setSort("Recent");
-              setQuery("");
-              setArchive(false);
-            }}
-          />
-        </RowBox>
-        {advanced && (
-          <Card>
-            <Choice
-              values={[
-                "Recent",
-                "Created",
-                "Name",
-                ...(studio ? ["Stage"] : []),
-              ]}
-              value={sort}
-              set={setSort}
-            />
-            {(studio
-              ? ["type", "stage", "technique", "collection", "tags"]
-              : ["clay", "glaze", "cone", "outcome", "technique", "failures"]
-            ).map((k) => (
-              <Field
-                key={k}
-                label={k}
-                v={filters[k as keyof Body]}
-                set={(v) => setFilters({ ...filters, [k]: v })}
-              />
-            ))}
-          </Card>
-        )}
-        <Label>
-          {matches.length} results · {sort}{" "}
-          {Object.values(filters).filter(Boolean).join(" · ")}
-        </Label>
-        {pair.length === 1 && <P>Choose another piece or test to compare.</P>}
-        {matches.slice(0, limit).map(card)}
-        {matches.length > limit && (
-          <B title="Load more" on={() => setLimit(limit + 12)} />
-        )}
-        {!matches.length && (
-          <Card>
-            <P>
-              {all.length
-                ? "No matches. Try clearing filters."
-                : studio
-                  ? "Start with a name or a photo."
-                  : "Save a glaze combination or a lesson, including what failed."}
-            </P>
-            <B
-              title={studio ? "Capture piece" : "Record experiment"}
-              on={() => edit(fresh(studio ? "piece" : "test"))}
-            />
-          </Card>
-        )}
-      </>
-    );
-  }
   function today() {
+    const closed = rows.filter(
+      (r) => r.kind === "task" && r.body.status !== "open",
+    );
     const tips =
       prefs.suggest === "no"
         ? []
@@ -846,7 +731,7 @@ export default function Studio({ s, exit, support }: Props) {
             day: "numeric",
           })}
         </Label>
-        {pro && <Nudge s={s} rows={rows} now={time} />}
+
         <H>{prefs.title ? "Today at " + prefs.title : "Today in the studio"}</H>
         <RowBox>
           <B title="+ Check" on={() => edit(fresh("task"))} />
@@ -859,7 +744,7 @@ export default function Studio({ s, exit, support }: Props) {
           />
           <B title="Sync" on={() => void refresh()} />
         </RowBox>
-        {!pieces.length && (
+        {!pieces.length && !tasks.length && (
           <Card>
             <H>Start your first piece</H>
             <P>
@@ -879,6 +764,16 @@ export default function Studio({ s, exit, support }: Props) {
           </>
         ) : (
           <P>No checks scheduled.</P>
+        )}
+        <PastChecks
+          closed={closed}
+          find={find}
+          open={open}
+          edit={(r) => edit(fresh("task", "", r))}
+          remove={(r) => run(() => modify(r, {}, true))}
+        />
+        {pro && prefs.suggest !== "no" && (
+          <Nudge s={s} rows={rows} now={time} />
         )}
         {tips.map((r) => (
           <Card key={r.id}>
@@ -1013,13 +908,21 @@ export default function Studio({ s, exit, support }: Props) {
                 ? j.file
                   ? "Uploading & processing…"
                   : "Saving…"
-                : j.error || "Pending"}
+                : j.file && jobs.some((parent) => parent.id === j.dependsOn)
+                  ? "Waiting for the journal entry"
+                  : j.error || "Pending"}
             </P>
+            {j.file && !jobs.some((parent) => parent.id === j.dependsOn) && (
+              <P>
+                Journal entry saved. This attachment is still on your device.
+              </P>
+            )}
             {j.file && <Media a={j.file} s={s} local />}
             {j.error && (
               <>
                 <B
                   title="Retry"
+                  disabled={!!inflight}
                   on={() => {
                     s.update(j.id, {
                       ...j,
@@ -1032,14 +935,7 @@ export default function Studio({ s, exit, support }: Props) {
                 />
                 {j.change && j.next === Number.MAX_SAFE_INTEGER && (
                   <>
-                    <P>
-                      Server copy ·{" "}
-                      {JSON.stringify(find(j.change.id)?.body || "Absent")}
-                    </P>
-                    <P>
-                      Your changes ·{" "}
-                      {JSON.stringify(j.change.apply || j.change.body)}
-                    </P>
+                    <Conflict change={j.change} current={find(j.change.id)} />
                     {j.change.apply ? (
                       <P>
                         Cancel this request and preview again to change the
@@ -1055,6 +951,7 @@ export default function Studio({ s, exit, support }: Props) {
             <B
               danger
               title="Cancel pending work"
+              disabled={!!inflight}
               on={() =>
                 ask(
                   "Remove local work?",
@@ -1218,6 +1115,7 @@ export default function Studio({ s, exit, support }: Props) {
           )}
           <B
             danger
+            disabled={pending || (!demo && !password)}
             title="Delete account"
             on={() =>
               ask(
@@ -1232,45 +1130,7 @@ export default function Studio({ s, exit, support }: Props) {
     );
   }
   const footer = me ? (
-    <View
-      style={{
-        flexDirection: "row",
-        flexWrap: "wrap",
-        justifyContent: "space-around",
-        backgroundColor: "#fffdf9",
-        borderTopWidth: 1,
-        borderColor: "#e9dfd1",
-      }}
-    >
-      {tabs.map((tab, i) => (
-        <Pressable
-          key={tab}
-          accessibilityLabel={tab}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: tab === screen }}
-          onPress={() => go(tab)}
-          style={{ alignItems: "center", paddingVertical: 9, minWidth: 58 }}
-        >
-          <Text
-            style={{
-              fontSize: 21,
-              color: tab === screen || i === 2 ? clay : sage,
-            }}
-          >
-            {["☼", "▦", "＋", "≡", "◎"][i]}
-          </Text>
-          <Text
-            style={{
-              fontSize: 13,
-              color: tab === screen ? clay : sage,
-              fontWeight: "600",
-            }}
-          >
-            {tab}
-          </Text>
-        </Pressable>
-      ))}
-    </View>
+    <TabBar screen={screen === "Journey" ? origin : screen} go={go} />
   ) : undefined;
   if (me && screen === "Community")
     return (
@@ -1296,6 +1156,14 @@ export default function Studio({ s, exit, support }: Props) {
           <B title="Draft" on={() => setScreen("Capture")} />
         )}
       </RowBox>
+      {me && ["Story", "Apply", "History", "Timer"].includes(screen) && (
+        <B
+          title={
+            parentScreen === "Journey" ? "‹ Back to piece" : "‹ " + parentScreen
+          }
+          on={() => setScreen(parentScreen)}
+        />
+      )}
       {pending && <P>Working…</P>}
       {!!status && (
         <Card>
@@ -1355,7 +1223,18 @@ export default function Studio({ s, exit, support }: Props) {
         me.plan ? (
           <Plan
             s={s}
-            p={me.plan}
+            p={
+              me.plan.pro && !pro
+                ? {
+                    ...me.plan,
+                    pro: false,
+                    state:
+                      me.plan.until && Date.parse(me.plan.until) <= time
+                        ? "ended"
+                        : "stale",
+                  }
+                : me.plan
+            }
             refresh={refresh}
             support={support}
             close={() => go("Today")}
@@ -1443,10 +1322,7 @@ export default function Studio({ s, exit, support }: Props) {
       ) : screen === "Journey" ? (
         current ? (
           <>
-            <B
-              title={current.kind === "piece" ? "‹ Studio" : "‹ Journal"}
-              on={() => go(current.kind === "piece" ? "Studio" : "Journal")}
-            />
+            <B title={"‹ " + origin} on={() => setScreen(origin)} />
             {journey(current)}
           </>
         ) : (
@@ -1459,77 +1335,118 @@ export default function Studio({ s, exit, support }: Props) {
           s={s}
           clear={() => {
             setPair([]);
-            setScreen("Journal");
+            setScreen(compareFrom);
           }}
         />
       ) : (
-        catalog()
+        <Catalog
+          studio={screen === "Studio"}
+          state={screen === "Studio" ? studio : journal}
+          set={screen === "Studio" ? setStudio : setJournal}
+          rows={rows}
+          card={card}
+          edit={edit}
+          go={go}
+          comparing={pair.length === 1}
+          pro={pro}
+          sales={!!me.plan?.sales}
+        />
       )}
     </Page>
   );
 }
-function Compare({
-  rows,
-  media,
-  s,
-  clear,
+
+function PastChecks({
+  closed,
+  find,
+  open,
+  edit,
+  remove,
 }: {
-  rows: Row[];
-  media: (r: Row) => Types["Asset"][];
-  s: Session;
-  clear: () => void;
+  closed: Row[];
+  find: (id: string) => Row | undefined;
+  open: (r: Row) => React.ReactNode;
+  edit: (r: Row) => void;
+  remove: (r: Row) => void;
 }) {
-  const [idx, set] = useState([0, 0]);
+  const [past, setPast] = useState(0);
   return (
     <>
-      <H>Compare work</H>
-      <B title="Clear selection" on={clear} />
-      <View style={{ flexDirection: "row", gap: 12 }}>
-        {rows.map((r, i) => {
-          const files = media(r),
-            a = files[idx[i]];
-          return (
-            <View style={{ flex: 1, gap: 9 }} key={r.id}>
+      {!!closed.length && (
+        <>
+          <B
+            title={past ? "Hide past checks" : "Past checks · " + closed.length}
+            on={() => setPast(past ? 0 : 12)}
+          />
+          {closed.slice(0, past).map((r) => (
+            <Card key={r.id}>
+              <Label>
+                {r.body.status} · {when(r.body.due!)}
+              </Label>
               <H>{r.body.title}</H>
-              {a ? <Media key={a.id} s={s} a={a} /> : <P>No photo</P>}
-              {files.length > 1 && (
+              {r.parent && find(r.parent) && open(find(r.parent)!)}
+              <RowBox>
+                <B title="Edit or reopen" on={() => edit(r)} />
                 <B
-                  title="Next image"
+                  danger
+                  title="Delete check"
                   on={() =>
-                    set(
-                      idx.map((n, j) => (j === i ? (n + 1) % files.length : n)),
+                    ask(
+                      "Delete check?",
+                      "The linked piece stays in your journal.",
+                      () => remove(r),
                     )
                   }
                 />
-              )}
-            </View>
-          );
-        })}
-      </View>
-      {[
-        "technique",
-        "clay",
-        "glaze",
-        "application",
-        "cone",
-        "atmosphere",
-        "outcome",
-        "result",
-        "lesson",
-        "failures",
-        "note",
-      ].map((key) => (
-        <Card key={key}>
-          <Label>{key.toUpperCase()}</Label>
-          <View style={{ flexDirection: "row", gap: 12 }}>
-            {rows.map((r) => (
-              <View key={r.id} style={{ flex: 1 }}>
-                <P>{r.body[key as keyof Body] || "—"}</P>
-              </View>
-            ))}
+              </RowBox>
+            </Card>
+          ))}
+          {past > 0 && closed.length > past && (
+            <B title="More past checks" on={() => setPast(past + 12)} />
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function Conflict({ change, current }: { change: Change; current?: Row }) {
+  const { apply, body } = change;
+  if (apply)
+    return (
+      <>
+        <Label>Workflow selection</Label>
+        {apply.fields.length > 0 && <P>Fill · {apply.fields.join(", ")}</P>}
+        {apply.checks.map((check) => (
+          <P key={check.step}>
+            Step {check.step} · {when(check.due)}
+          </P>
+        ))}
+      </>
+    );
+  const saved = current?.body || {};
+  const fields = Array.from(
+    new Set([...Object.keys(saved), ...Object.keys(body || {})]),
+  ) as (keyof Body)[];
+  return (
+    <>
+      <Label>Compare with the last synced copy</Label>
+      {!current && (
+        <P>No synced copy on this device. Refresh before saving as new.</P>
+      )}
+      {fields
+        .filter((k) => body?.[k] !== saved[k])
+        .map((k) => (
+          <View key={k}>
+            <Label>{k.toUpperCase()}</Label>
+            <P>Synced · {saved[k] || "—"}</P>
+            <P>Your draft · {body?.[k] || "—"}</P>
           </View>
-        </Card>
-      ))}
+        ))}
+      <P>
+        Review opens your version for editing. Saving it replaces the current
+        fields.
+      </P>
     </>
   );
 }

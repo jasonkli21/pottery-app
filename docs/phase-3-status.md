@@ -1,5 +1,7 @@
 # Clayday Phase 3 · implementation and evidence
 
+Historical implementation record. See the [independent audit](phase-3-review.md) and [current verdicts](final-review.md).
+
 2026-12-25 · macOS arm64 · working tree on db474a487735cc3f06871dffe88c911597dd099c. No new commit. Tracked baseline clean, only the supplied [Phase 3 assignment](CLAYDAY_PHASE_3_IMPLEMENTATION.md) initially untracked. Historical reports and migrations 001–004 unchanged. No hosted writes, paid resources, store changes, real identities, deployment, push, publication or payment.
 
 | Decision | Verdict | Why |

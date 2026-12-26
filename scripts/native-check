@@ -12,10 +12,16 @@ export EXPO_PUBLIC_FIREBASE_KEY=fixture EXPO_PUBLIC_FIREBASE_PROJECT=fixture-sta
 export EXPO_PUBLIC_RC_SANDBOX=yes EXPO_PUBLIC_RC_IOS=appl_example EXPO_PUBLIC_RC_ANDROID=goog_example
 node_modules/.bin/expo export --platform all --output-dir "$scratch/export"
 mkdir "$scratch/app"
-cp *.js *.json *.png *.ts *.tsx "$scratch/app/"
+# Never copy a local Google services file or other untracked settings.
+cp *.js app.json package.json tsconfig.json icon.png *.ts *.tsx "$scratch/app/"
 ln -s "$PWD/node_modules" "$scratch/app/node_modules"
 cd "$scratch/app"
 node_modules/.bin/expo prebuild --no-install --platform all
 grep -q 'android:allowBackup="false"' android/app/src/main/AndroidManifest.xml
 grep -q 'studio.clayday.app.staging' android/app/build.gradle
 grep -q 'studio.clayday.app.staging' ios/*.xcodeproj/project.pbxproj
+grep -q 'isExcludedFromBackup = true' ios/*/AppDelegate.swift
+if grep -q 'android:usesCleartextTraffic="true"' android/app/src/main/AndroidManifest.xml; then
+  echo "Local cleartext networking leaked into staging" >&2
+  exit 1
+fi

@@ -36,7 +36,7 @@ export function Media({
     [error, setError] = useState(""),
     [retry, setRetry] = useState(0);
   useEffect(() => {
-    let live = true;
+    const controller = new AbortController();
     async function load() {
       if (local) return s.file(a.id).uri;
       const f = new File(
@@ -44,11 +44,19 @@ export function Media({
         a.id + (full ? (a.video ? ".mp4" : ".jpg") : "-thumb.jpg"),
       );
       if (!f.exists) {
-        const bytes = await s.request("/v1/media", "get", undefined, {
-          "X-Clayday-id": a.id,
-          ...(full ? {} : { "X-Clayday-thumb": "1" }),
-        });
+        const bytes = await s.request(
+          "/v1/media",
+          "get",
+          undefined,
+          {
+            "X-Clayday-id": a.id,
+            ...(full ? {} : { "X-Clayday-thumb": "1" }),
+          },
+          false,
+          controller.signal,
+        );
         s.guard();
+        if (controller.signal.aborted) return "";
         const partial = new File(cache(s), uuid() + ".part");
         try {
           await partial.write(bytes);
@@ -62,25 +70,28 @@ export function Media({
     }
     load()
       .then((u) => {
-        if (live) setUri(u);
+        if (!controller.signal.aborted) setUri(u);
       })
       .catch((e) => {
-        if (live) setError(reason(e));
+        if (!controller.signal.aborted) setError(reason(e));
       });
     return () => {
-      live = false;
+      controller.abort();
     };
   }, [a.id, a.video, s, full, retry, local]);
   return (
     <View style={{ gap: 6 }}>
       {error ? (
-        <B
-          title="Retry media"
-          on={() => {
-            setError("");
-            setRetry(retry + 1);
-          }}
-        />
+        <>
+          <P>{error}</P>
+          <B
+            title="Retry media"
+            on={() => {
+              setError("");
+              setRetry(retry + 1);
+            }}
+          />
+        </>
       ) : !uri ? (
         <P>Loading…</P>
       ) : full && a.video ? (
@@ -188,7 +199,9 @@ export async function attach(
     if (!s.ownsPick(d.id)) throw new Fault(409, "Capture no longer active.");
     s.write("picker", "");
   }
-  if (!result || "code" in result || result.canceled) return;
+  if (!result || "code" in result)
+    throw new Fault(422, "No file was recovered. Choose it again.");
+  if (result.canceled) return;
   for (const a of result.assets) {
     if (d.files.length >= maxFiles)
       throw new Fault(422, "Attachment limit reached.");
@@ -233,7 +246,12 @@ export async function attach(
       throw e;
     }
     const latest = s.read<Draft | null>(draftKey, null);
-    if (!latest || latest.id !== d.id) {
+    if (
+      s.paused ||
+      !latest ||
+      latest.id !== d.id ||
+      latest.files.length >= maxFiles
+    ) {
       s.file(file.id).delete();
       throw new Fault(409, "Draft was closed.");
     }

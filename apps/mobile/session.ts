@@ -74,9 +74,21 @@ export class Session {
   stop = new AbortController();
   busy = false;
   mediaUnavailable = false;
-  socialBusy = false;
-  setSocialBusy(busy: boolean) {
-    this.socialBusy = busy;
+  actionBusy = false;
+  setActionBusy(value: boolean) {
+    this.actionBusy = value;
+  }
+  socialTask?: Promise<void>;
+  // Navigation can remount Community before a picker or submission settles.
+  // A new composer must read the committed draft, never an in-flight snapshot.
+  async runSocial(action: () => Promise<void>) {
+    if (this.socialTask) return;
+    this.socialTask = Promise.resolve().then(action);
+    try {
+      await this.socialTask;
+    } finally {
+      this.socialTask = undefined;
+    }
   }
   paused = false;
   inFlight = "";
@@ -144,9 +156,6 @@ export class Session {
   subscribe(callback: () => void) {
     this.notify = callback;
   }
-  setPaused(p: boolean) {
-    this.paused = p;
-  }
   get dir() {
     const d = new Directory(Paths.document, this.scope);
     if (!d.exists) d.create({ intermediates: true, idempotent: true });
@@ -162,6 +171,27 @@ export class Session {
       k,
     );
     return r ? JSON.parse(r.v) : initial;
+  }
+  bind(me: Types["Me"]) {
+    const previous = this.read<Types["Me"] | null>("me", null);
+    if (previous?.id && previous.id !== me.id)
+      throw new Fault(403, "Account changed. Sign out to clear local data.");
+    db.withTransactionSync(() => {
+      this.write("me", me);
+      this.write("blocked", false);
+      if (me.plan?.pro && this.read("storePending", false))
+        this.write("storePending", false);
+    });
+    this.paused = false;
+  }
+  block() {
+    this.paused = true;
+    // Commit the denial before any best-effort cleanup. Keep the ID binding
+    // and unsent edits for reauthentication, even if a cleanup write fails.
+    this.write("blocked", true);
+    const me = this.read<Types["Me"] | null>("me", null);
+    if (me) this.write("me", { id: me.id });
+    this.write("rows", []);
   }
   recover(d: Draft, ids: string[]) {
     db.withTransactionSync(() => {
@@ -194,7 +224,13 @@ export class Session {
   purge() {
     this.stop.abort();
     db.runSync("DELETE FROM data WHERE owner=?", this.scope);
-    this.dir.delete();
+    const documents = new Directory(Paths.document, this.scope);
+    const cache = new Directory(Paths.cache, this.scope);
+    try {
+      if (documents.exists) documents.delete();
+    } finally {
+      if (cache.exists) cache.delete();
+    }
   }
   async token() {
     this.guard();

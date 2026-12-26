@@ -1,4 +1,14 @@
-# Phase 1 decisions
+# Clayday architecture · API 1.3 / schema 005
+
+One Expo 58 / React Native 0.88 app, one Go module with three entry modes and one PostgreSQL schema. [Status and evidence](final-review.md) covers the freeze. [Security](security.md) defines trust boundaries and [operations](ops-runbook.md) owns current limits and switches.
+
+| Area | Start here |
+|---|---|
+| App | App gates sign-in. Studio owns navigation and synchronization. Catalog preserves independent Studio and Journal filters. Editor owns the current draft. Timer and Media wrap device capabilities. Shared controls in ui use neutral surfaces, wrapping actions and explicit selection. |
+| Persistence | session.ts binds the account, SQLite partition, requests and outbox. model.ts holds local rules. api/schema.mjs generates both OpenAPI and contract.ts. |
+| API | main.go selects role, authenticates and meters. domain.go owns private revisions, media.go controls ingress and delivery. worker.go serves internal ticks for reminders and cleanup. Local disk substitutes for private R2. |
+| Members | Community and CommunityMedia manage separate drafts and online previews. selection.ts assembles ordered snapshots. community.go and card.go enforce visibility. review.go provides the restricted offline CLI. |
+| Private tools | Pro and Plan use preset.go, story.go and plan.go. revenuecat.go accepts hints and fetches external evidence. The report role reads fixed aggregates. |
 
 ## 1. One bounded journal per account
 
@@ -32,11 +42,11 @@ The timer is local, with monotonic updates while visible and wall-clock reconcil
 
 ## 5. Privacy and future boundary
 
-No analytics SDK or optional product events for the first cohort. Use aggregate service and backlog logs and opt-in interviews. Weather is manual, ephemeral and visually attributed. No automatic geocoder, GPS permission, drying prediction or safety conclusion. Suggestions depend on stage age, technique and covering. A scheduled check suppresses another suggestion while open.
+No analytics SDK. Optional activity measurement requires both the server switch and per-account consent. Service and backlog counts operate independently. Weather is manual, ephemeral and visually attributed. No automatic geocoder, GPS permission, drying prediction or safety conclusion. Suggestions depend on stage age, technique and covering. A scheduled check suppresses another suggestion while open.
 
 Export uses the same owner-bound pages and a versioned JSON document, with individual full-resolution downloads through the authenticated app. Account deletion marks the account unavailable and removes device bindings immediately. Cleanup removes both object variants, identity and database records. A failed step remains retryable. See the runbook for retention.
 
-Any future publication would require an explicit selection and a separate reviewed sanitized copy. There is no public visibility toggle on private records.
+Member publication requires explicit selection and a separately reviewed snapshot. There is no public visibility toggle on private records.
 
 
 ## 6. Review changes
@@ -65,6 +75,6 @@ Keep account cancellation available before admission. The admission lock seriali
 
 Keep the existing bounded catalog and outbox. A workflow is another record. An application is an optional operation on one existing piece, with both revisions, a positive list of empty fields and up to three independently confirmed absolute checks. Creating a new piece first preserves quick capture. No hidden stage or media writes. Manual entries and repeated stage changes retain their original semantics. A plan conflict must not trigger the session's revoked-identity handler.
 
-A subscription row doubles as the coalescing work queue. The customer UUID is server-generated and separate from login, social and journal identifiers. Only the worker can write a verified period. The current server clock and subscription evidence constrain every paid write. History runs over the local account catalog, with no claim of client-side DRM. A separate image route reads only selected private posters. No publication or pin is created. See [status](phase-3-status.md) for exact rules and limitations.
+A subscription row doubles as the coalescing work queue. The customer UUID is server-generated and separate from login, social and journal identifiers. Only the worker can write a verified period. The current server clock and subscription evidence constrain every paid write. History runs over the local account catalog, with no claim of client-side DRM. A separate image route reads only selected private posters. No publication or pin is created. A verified active, grace or nonrenewing period must still be current, less than 24 hours since the last check, in scope and free of holds. Expiration preserves the free core and saved workflow maintenance. Sales and increased storage remain closed.
 
 Separate sales, entitlement maintenance, feature availability, storage policy and first-party measurement. No product SDK for analytics. A narrow best-effort post-commit write allows us to measure distinct activity days without identifying a piece, reading a journal for research or affecting journal commits. An experiment revisit means a second day of experiment work. It cannot establish a return to the very same experiment.

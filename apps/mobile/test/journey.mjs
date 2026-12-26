@@ -41,7 +41,7 @@ globalThis.send = async (url, opts) => {
 };
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const mocks = {
-  "react-native": `export const Linking={},Image="Image",FlatList=({data,renderItem,ListHeaderComponent,ListFooterComponent})=>[ListHeaderComponent,...data.map(item=>renderItem({item})),ListFooterComponent],Alert={alert:(t,m,opts)=>{if(opts)opts[1].onPress();else throw Error(t+m)}},Text='Text',Pressable='Pressable',TextInput='Input',View='View',Platform={OS:'ios'},ScrollView='ScrollView',KeyboardAvoidingView='Keyboard',StyleSheet={create:x=>x},AppState={addEventListener:()=>({remove(){}})},BackHandler=AppState`,
+  "react-native": `export const useWindowDimensions=()=>({width:320,fontScale:1.6}),Linking={},Image="Image",FlatList=({data,renderItem,ListHeaderComponent,ListFooterComponent})=>[ListHeaderComponent,...data.map(item=>renderItem({item})),ListFooterComponent],Alert={alert:(t,m,opts)=>{if(opts)opts[1].onPress();else throw Error(t+m)}},Text='Text',Pressable='Pressable',TextInput='Input',View='View',Platform={OS:'ios'},ScrollView='ScrollView',KeyboardAvoidingView='Keyboard',StyleSheet={create:x=>x},AppState={addEventListener:()=>({remove(){}})},BackHandler=AppState`,
   "react-native-safe-area-context": 'export const SafeAreaView="SafeAreaView"',
   "expo-notifications":
     "export const addNotificationResponseReceivedListener=()=>({remove(){}})",
@@ -68,6 +68,7 @@ registerHooks({
       };
     if (
       [
+        "./Catalog",
         "./Pro",
         "./Plan",
         "./Editor",
@@ -78,7 +79,7 @@ registerHooks({
     )
       return next(specifier + ".tsx", context);
     return next(
-      ["./model", "./session"].includes(specifier)
+      ["./model", "./session", "./selection"].includes(specifier)
         ? specifier + ".ts"
         : specifier,
       context,
@@ -123,7 +124,19 @@ for (let i = 0; i < 6; i++) s.failedRefresh(503);
 assert.equal(s.nextRefresh, Number.MAX_SAFE_INTEGER);
 s.connected();
 assert.equal(s.nextRefresh, 0);
+const binding = await s.request("/v1/me");
+s.bind(binding);
 s.write("draft", draft);
+s.write("rows", [draft]);
+s.block();
+assert.deepEqual(s.read("rows", null), []);
+assert.throws(
+  () => s.bind({ ...binding, id: randomUUID() }),
+  /Account changed/,
+);
+assert.equal(s.read("blocked", false), true);
+assert.deepEqual(s.read("draft", null), draft);
+s.bind(binding);
 const write = globalThis.adapter.runSync;
 globalThis.adapter.runSync = (sql, ...args) => {
   if (args[1] === "draft") throw Error("disk full");
@@ -203,11 +216,21 @@ await assert.rejects(s.request("/v1/me"));
 
 const { default: Studio } = await import("../Studio.tsx");
 const bob = new Session("bob");
+let outstanding = 0;
+const request = bob.request.bind(bob);
+bob.request = async (...args) => {
+  outstanding++;
+  try {
+    return await request(...args);
+  } finally {
+    outstanding--;
+  }
+};
 let tree;
 const wait = async () => {
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 500; i++) {
     await new Promise((resolve) => setTimeout(resolve, 10));
-    if (!bob.working) return;
+    if (!bob.working && !outstanding && !bob.socialTask) return;
   }
   throw Error("Sync timed out");
 };
@@ -218,7 +241,19 @@ const press = (label) =>
       .find((n) =>
         n.findAllByType("Text").some((t) => t.children.join("") === label),
       );
-    assert.ok(btn, "Missing button " + label);
+    assert.ok(
+      btn,
+      "Missing button " +
+        label +
+        ". Visible: " +
+        tree.root
+          .findAllByType("Text")
+          .map((t) => t.children.join(""))
+          .join(" | ")
+          .slice(0, 400),
+    );
+    assert.ok(!btn.props.disabled, "Disabled button " + label);
+    assert.ok(btn.props.accessibilityLabel, "No accessible name for " + label);
     await btn.props.onPress();
     await wait();
   });
@@ -240,6 +275,15 @@ await input("Name", "Pinch pot");
 await input("Notes", "Keep damp");
 await press("Save to journal");
 await press("View studio");
+await input("Search pieces", "Pinch");
+await press("View");
+await press("‹ Studio");
+assert.equal(
+  tree.root
+    .findAllByType("Input")
+    .find((x) => x.props.accessibilityLabel === "Search pieces").props.value,
+  "Pinch",
+);
 await press("View");
 await press("+ Progress");
 await input("Notes", "Trim foot");
@@ -252,6 +296,12 @@ await press("Save to journal");
 await press("Studio");
 await press("View");
 await press("Reminder");
+await press("Save to journal");
+await press("Today");
+await press("Done");
+await press("Past checks · 1");
+await press("Edit or reopen");
+await press("open");
 await press("Save to journal");
 await press("Today");
 await press("Done");
@@ -273,6 +323,9 @@ await press("Studio");
 await press("Archived");
 await press("View");
 await press("Restore");
+await press("‹ Studio");
+await press("Show all");
+await press("View");
 const result = await bob.pages("/v1/export");
 assert.equal(result.find((r) => r.kind === "piece").body.stage, "Trimming");
 assert.equal(result.find((r) => r.kind === "piece").body.archive, "no");
@@ -280,8 +333,8 @@ assert.equal(result.find((r) => r.kind === "task").body.status, "done");
 assert.equal(result.find((r) => r.kind === "test").body.outcome, "Mixed");
 assert.ok(result.some((r) => r.body.note === "Trim foot"));
 assert.ok(!result.some((r) => r.id === id));
-const settle = () =>
-  act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+// Navigation starts its fetch in an effect after the press has committed.
+const settle = () => act(wait);
 await press("Share process");
 await settle();
 await input("Caption", "Three turns");
@@ -342,7 +395,30 @@ assert.deepEqual(
   [],
 );
 await press("Settings");
-await press("Community");
+// A native operation started in an earlier mount finishes after returning.
+// The new screen must wait before reading the draft from SQLite.
+let finish;
+const old = bob.runSocial(
+  () =>
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+);
+await act(async () => {
+  tree.root
+    .findAllByType("Pressable")
+    .find((b) => b.props.accessibilityLabel === "Community")
+    .props.onPress();
+});
+assert.ok(
+  tree.root
+    .findAllByType("Text")
+    .some((t) => t.children.join("").includes("Finishing your last action")),
+);
+await act(async () => {
+  finish();
+  await old;
+});
 await settle();
 await press("New post");
 await input("Caption", "Draft stays");

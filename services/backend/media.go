@@ -102,7 +102,9 @@ func clip(ctx context.Context, raw []byte) ([]byte, []byte) {
 		}
 		cmd := exec.CommandContext(ctx, bin, args...)
 		cmd.Dir = dir
-		cmd.Env = []string{"HOME=" + dir}
+		// glibc can reserve a large virtual arena per thread. Keep room for
+		// frame buffers under RLIMIT_AS even on hosts with many visible CPUs.
+		cmd.Env = []string{"HOME=" + dir, "MALLOC_ARENA_MAX=2"}
 		v, e := cmd.Output()
 		if e != nil && cmd.ProcessState == nil {
 			fail(503, "Media tools unavailable")
@@ -131,7 +133,10 @@ func clip(ctx context.Context, raw []byte) ([]byte, []byte) {
 		}
 	}
 	probe("in")
-	run("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-max_alloc", "67108864", "-protocol_whitelist", "file", "-f", "mov", "-threads", "2", "-i", "in", "-map", "0:v:0", "-map_metadata", "-1", "-map_chapters", "-1", "-an", "-vf", "fps=24,scale='min(960,iw)':-2:force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2", "-frames:v", "721", "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-maxrate", "3500k", "-bufsize", "4M", "-movflags", "+faststart", "out.mp4", "-map", "0:v:0", "-vf", "scale=320:320:force_original_aspect_ratio=decrease", "-map_metadata", "-1", "-frames:v", "1", "thumb.jpg")
+	run("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-filter_threads", "1",
+		"-max_alloc", "67108864", "-protocol_whitelist", "file", "-f", "mov", "-threads", "2", "-i", "in",
+		"-map", "0:v:0", "-map_metadata", "-1", "-map_chapters", "-1", "-an", "-vf", "fps=24,scale='min(960,iw)':-2:force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2", "-frames:v", "721", "-threads", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-maxrate", "3500k", "-bufsize", "4M", "-movflags", "+faststart", "out.mp4",
+		"-map", "0:v:0", "-vf", "scale=320:320:force_original_aspect_ratio=decrease", "-map_metadata", "-1", "-frames:v", "1", "-threads", "1", "thumb.jpg")
 	probe("out.mp4")
 	a, e := os.ReadFile(dir + "/out.mp4")
 	check(e)

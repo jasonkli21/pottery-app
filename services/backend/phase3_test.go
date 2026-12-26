@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +89,43 @@ func TestProviderProjection(t *testing.T) {
 		}
 	}
 }
+func testProviderAdmission(t *testing.T, local *server, sql func(string, ...any)) {
+	t.Helper()
+	hosted := *local
+	hosted.local = false
+	hosted.scope = "test-staging"
+	var id string
+	check(hosted.db.QueryRow(t.Context(), "select id from account where subject='bob'").Scan(&id))
+	requestID := func() (status int, identity string) {
+		t.Helper()
+		q := request{server: &hosted, Context: t.Context(), owner: id, w: httptest.NewRecorder(),
+			r: httptest.NewRequest("POST", "/v1/plan", strings.NewReader(`{"action":"identify"}`))}
+		defer func() {
+			if err := recover(); err != nil {
+				if p, ok := err.(problem); ok {
+					status = p.code
+				} else {
+					t.Fatalf("provider admission failed under API role: %v", err)
+				}
+			}
+		}()
+		return 200, q.planAction().(M)["identity"].(string)
+	}
+	code, before := requestID()
+	if code != 200 || !uuid.MatchString(before) {
+		t.Fatal("no provider identity")
+	}
+	sql("insert into provider_cleanup(customer,scope) select gen_random_uuid(),'queue-test' from generate_series(1,50)")
+	if code, after := requestID(); code != 200 || before != after {
+		t.Fatal("backlog broke existing restore")
+	}
+	sql("delete from billing where scope='test-staging'")
+	if code, _ := requestID(); code != 503 {
+		t.Fatal("new mapping admitted at capacity")
+	}
+	sql("delete from provider_cleanup where scope='queue-test'")
+}
+
 func phaseThree(t *testing.T, s *server, worker *pgxpool.Pool, call func(string, string, string, any, int) []byte, sql func(string, ...any), entry, pic string) {
 	t.Helper()
 	saved := *s
@@ -108,6 +146,9 @@ func phaseThree(t *testing.T, s *server, worker *pgxpool.Pool, call func(string,
 	c := change{Op: preset, ID: preset, Kind: "preset", Body: fields{"title": "Wheel", "clay": "red", "step1": "Look", "hours1": "4"}}
 	mut := func(v any, n int) { call("alice", "POST", "/v1/change", v, n) }
 	mut(c, 409)
+	// Exercise the non-local plan handler with an already authenticated owner.
+	// Synthetic purchases ordinarily bypass the provider backlog guard entirely.
+	testProviderAdmission(t, s, sql)
 	call("alice", "POST", "/v1/plan", M{"action": "refresh", "tier": "active"}, 422)
 	call("alice", "POST", "/v1/plan", M{"action": "optIn", "rev": 0}, 200)
 	var result struct{ Identity string }
@@ -131,6 +172,13 @@ func phaseThree(t *testing.T, s *server, worker *pgxpool.Pool, call func(string,
 	}
 	check("alice", true)
 	check("bob", false)
+	s.scope = "different-project"
+	var changed struct{ Plan plan }
+	if e := json.Unmarshal(call("alice", "GET", "/v1/me", nil, 200), &changed); e != nil || changed.Plan.State != "review" || changed.Plan.Pro || changed.Plan.Sales || changed.Plan.Sync || changed.Plan.Until != nil {
+		t.Fatal("unexpected access after project change", e)
+	}
+	action("identify", 403)
+	s.scope = "local"
 	// The higher quota is independent from Pro and never exempts new reservations from charging trash.
 	sql("insert into asset(owner,id,bytes,digest,video,status,cleanup) select id,gen_random_uuid(),101000000,'x',false,'trash',now()+interval '1 day' from account where subject='alice'")
 	image := call("alice", "GET", "/v1/media?id="+pic, nil, 200)
@@ -148,6 +196,11 @@ func phaseThree(t *testing.T, s *server, worker *pgxpool.Pool, call func(string,
 	apply := M{"op": "30000000-0000-4000-8000-000000000006", "id": target, "kind": "piece", "rev": 1, "apply": app}
 	mut(apply, 409)
 	app["rev"] = 1
+	// Roll back the first task and the selected fields when a later check is invalid.
+	checks := app["checks"].([]M)
+	app["checks"] = append(checks, M{"step": 2, "due": s.now().Add(time.Hour), "zone": "UTC"})
+	mut(apply, 422)
+	app["checks"] = checks
 	mut(apply, 200)
 	mut(apply, 200)
 	if !bytes.Contains(call("alice", "GET", "/v1/plan", nil, 200), []byte(`"piece"`)) {
@@ -256,12 +309,25 @@ func phaseThree(t *testing.T, s *server, worker *pgxpool.Pool, call func(string,
 	c.Op = "30000000-0000-4000-8000-000000000007"
 	c.Body["clay"] = "new"
 	mut(c, 200)
+	sql("update counter set n=3780 where bucket=(select id::text||':requests' from account where subject='alice')")
+	call("alice", "GET", "/v1/records", nil, 429)
+	call("alice", "GET", "/v1/me", nil, 200)
+	call("alice", "GET", "/v1/export", nil, 200)
+	s.metrics = false
 	call("alice", "POST", "/v1/plan", M{"action": "optOut", "rev": 1}, 200)
+	call("alice", "POST", "/v1/plan", M{"action": "optOut", "rev": 1}, 200)
+	sql("update counter set n=100 where bucket like '%:requests'")
 	if !bytes.Contains(call("alice", "GET", "/v1/plan", nil, 200), []byte(`"events":[]`)) {
 		t.Fatal("opt out")
 	}
 	mut(change{Op: "30000000-0000-4000-8000-000000000008", ID: target, Kind: "piece", Rev: 2, Delete: true}, 200)
 	mut(change{Op: "30000000-0000-4000-8000-000000000009", ID: preset, Kind: "preset", Rev: 2, Delete: true}, 200)
+	hook["event"].(M)["id"] = "linked"
+	hook["event"].(M)["aliases"] = []string{result.Identity, "12345678-0000-4000-8000-000000000000"}
+	call(s.secret, "POST", "/provider/revenuecat", hook, 200)
+	action("identify", 403)
+	sql("update billing set hold=false where scope='local'")
+	delete(hook["event"].(M), "aliases")
 	hook["event"].(M)["id"] = "transfer"
 	hook["event"].(M)["type"] = "TRANSFER"
 	call(s.secret, "POST", "/provider/revenuecat", hook, 200)

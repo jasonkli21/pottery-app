@@ -7,7 +7,7 @@ import React from "react";
 import { create, act } from "react-test-renderer";
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const stubs = {
-  "react-native": `export const Alert={alert:(...args)=>globalThis.alertArgs=args},Text='Text',Pressable='Pressable',TextInput='Input',View='View',Platform={OS:'ios'},ScrollView='ScrollView',KeyboardAvoidingView='Keyboard',StyleSheet={create:x=>x}`,
+  "react-native": `export const useWindowDimensions=()=>({width:390,fontScale:1}),Alert={alert:(...args)=>globalThis.alertArgs=args},Text='Text',Pressable='Pressable',TextInput='Input',View='View',Platform={OS:'ios'},ScrollView='ScrollView',KeyboardAvoidingView='Keyboard',StyleSheet={create:x=>x}`,
   "react-native-safe-area-context": 'export const SafeAreaView="SafeAreaView"',
   "expo-crypto": 'export {randomUUID} from "node:crypto"',
   "./session": "export const reason=e=>e.message",
@@ -100,5 +100,38 @@ test("editing a stage requires confirmation and preserves revision", async () =>
   assert.equal(saved, undefined);
   globalThis.alertArgs[2][1].onPress();
   assert.equal(saved.rev, 3);
+  await act(async () => tree.unmount());
+});
+
+test("incomplete weather settings stay editable until both coordinates are valid", async () => {
+  let tree, saved;
+  function Settings() {
+    const [draft, update] = React.useState(() => fresh("profile"));
+    return React.createElement(Editor, {
+      d: draft,
+      rows: [],
+      s: {},
+      update,
+      save: (d) => (saved = d),
+    });
+  }
+  await act(async () => {
+    tree = create(React.createElement(Settings));
+  });
+  const enter = (label, value) =>
+    act(async () =>
+      tree.root
+        .findAllByType("Input")
+        .find((n) => n.props.accessibilityLabel === label)
+        .props.onChangeText(value),
+    );
+  await enter("Approx. latitude", "51.5");
+  await act(async () => button(tree, "Save to journal").props.onPress());
+  assert.equal(saved, undefined);
+  assert.match(globalThis.alertArgs[0], /coordinates/);
+  await enter("Approx. longitude", "-0.1");
+  await act(async () => button(tree, "Save to journal").props.onPress());
+  assert.equal(saved.body.lat, "51.5");
+  assert.equal(saved.body.lon, "-0.1");
   await act(async () => tree.unmount());
 });

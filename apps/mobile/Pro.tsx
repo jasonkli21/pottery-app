@@ -8,6 +8,7 @@ import {
   type Body,
   type Types,
   history,
+  outcomeOf,
   intervals,
   normalizeWeight,
   local,
@@ -97,6 +98,7 @@ export function Apply({
               }
               disabled={!!target.body[k]}
               active={selected.includes(k)}
+              selected={selected.includes(k)}
               on={() => choose(toggle(selected, k))}
             />
           ),
@@ -127,6 +129,7 @@ export function Apply({
               }
               disabled={duplicate}
               active={enabled.includes(i)}
+              selected={enabled.includes(i)}
               on={() => enable(toggle(enabled, i))}
             />
             {enabled.includes(i) && (
@@ -136,7 +139,15 @@ export function Apply({
                   v={v}
                   set={(x) => edit(times.map((t, j) => (j === i ? x : t)))}
                 />
-                <P>{instant(v) || "Invalid local time"}</P>
+                <P>
+                  {!instant(v)
+                    ? "Enter a valid local time."
+                    : Date.parse(instant(v)) <= now
+                      ? "Choose a future time."
+                      : Date.parse(instant(v)) >= now + 366 * 86400000
+                        ? "Choose a time within 366 days."
+                        : instant(v)}
+                </P>
               </>
             )}
           </Card>
@@ -146,7 +157,12 @@ export function Apply({
         active
         disabled={
           (!selected.length && !checks.length) ||
-          checks.some((c) => !c.due || Date.parse(c.due) <= now)
+          checks.some(
+            (c) =>
+              !c.due ||
+              Date.parse(c.due) <= now ||
+              Date.parse(c.due) >= now + 366 * 86400000,
+          )
         }
         title={
           "Confirm " +
@@ -230,11 +246,7 @@ export function Insights({
         <P>
           {outcomes
             .map(
-              (o) =>
-                o +
-                " " +
-                matches.filter((r) => (r.body.outcome || "Unknown") === o)
-                  .length,
+              (o) => o + " " + matches.filter((r) => outcomeOf(r) === o).length,
             )
             .join(" · ")}
         </P>
@@ -249,7 +261,7 @@ export function Insights({
           ]}
         />
         <P>
-          {stats.n} adjacent pairs ·{" "}
+          {stats.n} adjacent stage pairs ·{" "}
           {stats.summary || "Need at least three observations"}
         </P>
         <P>
@@ -259,13 +271,19 @@ export function Insights({
         </P>
       </Card>
       <Label>Compare up to four · {selected.length} visible</Label>
+      {ids.length > selected.length && (
+        <P>
+          {ids.length - selected.length} selected outside these results. Clear
+          selection to start again.
+        </P>
+      )}
       <B title="Clear selection" on={() => pick([])} />
       {matches.slice(0, limit).map((r) => (
         <B
           key={r.id}
           active={ids.includes(r.id)}
           disabled={ids.length >= 4 && !ids.includes(r.id)}
-          title={r.body.title + " · " + (r.body.outcome || "Unknown")}
+          title={r.body.title + " · " + outcomeOf(r)}
           on={() => pick(toggle(ids, r.id))}
         />
       ))}
@@ -493,8 +511,8 @@ export function Story({
       ) : (
         <>
           <P>
-            Choose up to three stills in display order. No notes or dates are
-            added. No community post is created.
+            Choose up to three stills in the order you want them to appear. No
+            notes or dates are added. No community post is created.
           </P>
           <Field
             label="Title · up to 48 plain English characters"
@@ -509,6 +527,7 @@ export function Story({
                 <Media a={a} s={s} small />
                 <B
                   active={n >= 0}
+                  selected={n >= 0}
                   disabled={busy || (n < 0 && photos.length >= 3)}
                   title={
                     n >= 0

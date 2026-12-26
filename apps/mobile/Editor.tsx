@@ -64,6 +64,8 @@ const labels: Partial<Record<keyof Body, string>> = {
   result: "Observation",
   lesson: "Lesson learned",
   title: "Name",
+  weight: "Weight · include g, kg, oz or lb",
+  dimensions: "Dimensions · include units",
 };
 export function Editor({
   d,
@@ -135,6 +137,29 @@ export function Editor({
     ) {
       Alert.alert("Add steps in order and use whole hours from 0 to 2160");
       return;
+    }
+    if (k === "profile") {
+      const { lat = "", lon = "", humidity = "" } = b;
+      const valid = (input: string, max: number) =>
+        /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(input) &&
+        Math.abs(Number(input)) <= max;
+      if ((lat || lon) && (!valid(lat, 90) || !valid(lon, 180))) {
+        Alert.alert(
+          "Check coordinates",
+          "Enter both latitude (−90 to 90) and longitude (−180 to 180), or leave both blank.",
+        );
+        return;
+      }
+      if (humidity && (!/^\d+$/.test(humidity) || Number(humidity) > 100)) {
+        Alert.alert("Use a whole humidity percentage from 0 to 100");
+        return;
+      }
+      try {
+        new Intl.DateTimeFormat(undefined, { timeZone: b.zone || "" });
+      } catch {
+        Alert.alert("Use a time zone such as Europe/London");
+        return;
+      }
     }
     if (k === "entry" && !d.parent) {
       Alert.alert("Select a piece");
@@ -208,6 +233,9 @@ export function Editor({
         </>
       )}
       {k !== "entry" && field("title")}
+      {k === "piece" && !d.rev && (
+        <P>Keep this name for a quick capture or give your piece a name.</P>
+      )}
       {k === "piece" && (
         <>
           <B

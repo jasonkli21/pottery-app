@@ -112,6 +112,30 @@ test("native bridge serializes identified accounts, bounds offers and ignores la
   amount = "€5";
   await assert.rejects(store(a, "buy", choice));
   amount = "€4";
+  await assert.rejects(store(b, "buy", choice));
+  const request = a.request;
+  let here = true;
+  a.request = async (path, method) => {
+    if (!method) here = false;
+    return request();
+  };
+  await assert.rejects(store(a, "buy", choice, () => here));
+  a.request = request;
+  await assert.rejects(store(a, "buy", { ...choice, at: Date.now() - 120001 }));
+  assert.equal(buys, 0);
+  assert.equal(a.pending, undefined);
+  const buy = globalThis.storeFixture.purchasePackage;
+  for (const code of ["1", "20"]) {
+    globalThis.storeFixture.purchasePackage = async () => {
+      throw Object.assign(Error(), { code });
+    };
+    await assert.rejects(store(a, "buy", choice), { code });
+    assert.equal(a.pending, code === "20");
+  }
+  await assert.rejects(store(a, "buy", choice));
+  // The server verifies the previously pending purchase before the next scenario.
+  a.pending = false;
+  globalThis.storeFixture.purchasePackage = buy;
   const first = store(a, "buy", choice),
     duplicate = store(a, "buy", choice);
   await new Promise((resolve) => setImmediate(resolve));

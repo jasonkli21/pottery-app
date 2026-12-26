@@ -156,6 +156,10 @@ func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(str
 	send("alice", M{"action": "post", "rev": 0, "snapshot": M{"caption": "Expired"}, "uploads": []string{expired}}, 404)
 	sql("update asset set cleanup=now() where id=$1", expired)
 	stage := base + "stage?id=82000000-0000-4000-8000-000000000000"
+	// Staging shares the owner's free limit even though its target is null.
+	sql("insert into asset(owner,id,bytes,digest,video,status,cleanup) select id,gen_random_uuid(),99000001,'charged',false,'trash',now() from account where subject='alice'")
+	call("alice", "POST", stage, img, 507)
+	sql("delete from asset where bytes=99000001")
 	call("alice", "POST", stage, img, 200)
 	send("alice", M{"action": "post", "rev": 0, "snapshot": M{"caption": "Independent"}, "uploads": []string{strings.Split(stage, "=")[1]}}, 200)
 	standalone := find("post", "")
@@ -268,6 +272,7 @@ func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(str
 	send("alice", M{"action": "edit", "id": id, "rev": 4, "snapshot": M{"caption": "Revised"}}, 200)
 	call("bob", "GET", path, nil, 404)
 	decide(id, 5, "approve")
+	sql("update counter set n=1420 where bucket=(select id::text||':communityJSON' from account where subject='bob')")
 	sql("update counter set n=700 where bucket=(select id::text||':socialAttempts' from account where subject='bob')")
 	sql("update counter set n=1000 where bucket=(select id::text||':community' from account where subject='bob')")
 	send("bob", M{"action": "like", "rev": 6, "id": id}, 429)
@@ -282,7 +287,7 @@ func exerciseCommunity(t *testing.T, s *server, mod *pgxpool.Pool, call func(str
 	check(mod.QueryRow(ctx, "select reports->0->>'id' from review_inbox where id=$1 and jsonb_array_length(reports)=1", id).Scan(&report))
 	decide(report, 6, "resolve")
 	send("bob", M{"action": "block", "id": a, "rev": 4}, 200)
-	sql("update counter set n=20 where bucket like '%:socialAttempts'")
+	sql("update counter set n=20 where bucket like '%:socialAttempts' or bucket like '%:communityJSON'")
 	t.Setenv("COMMUNITY", "on")
 	for _, view := range []string{"profile", "posts", "detail", "comments"} {
 		target := id

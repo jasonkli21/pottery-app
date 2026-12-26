@@ -184,11 +184,15 @@ function Gate() {
             }
           />
           <B
+            disabled={busy}
             title="Reset password"
             on={() =>
               run(
                 () =>
-                  sendPasswordResetEmail(auth!, email.trim()).catch(() => {}),
+                  sendPasswordResetEmail(auth!, email.trim()).catch((e) => {
+                    // Keep unknown logins indistinguishable from successful requests.
+                    if (e?.code !== "auth/user-not-found") throw e;
+                  }),
                 "If eligible, check your email for a reset link.",
               )
             }

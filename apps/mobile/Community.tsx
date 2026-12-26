@@ -10,10 +10,23 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { randomUUID as uuid } from "expo-crypto";
-import { B, H, P, Label, Card, RowBox, Field, Choice, ask, styles } from "./ui";
+import {
+  Page,
+  B,
+  H,
+  P,
+  Label,
+  Card,
+  RowBox,
+  Field,
+  Choice,
+  ask,
+  styles,
+} from "./ui";
 import { Session, reason, Fault } from "./session";
 import { Media, attach } from "./Media";
 import { CommunityMedia } from "./CommunityMedia";
+import { steps, submission, toggleSource } from "./selection";
 import type { Types, Row, Draft } from "./model";
 
 type Pub = Types["Publication"];
@@ -35,7 +48,7 @@ const filters = [
   "outcome",
 ] as const;
 const attributes = [...filters, "atmosphere", "failures", "lesson"] as const;
-const steps = ["step1", "step2", "step3", "step4", "step5", "step6"] as const;
+
 const views = {
   explore: "Explore",
   following: "Following",
@@ -104,7 +117,30 @@ function Story({ data }: { data: Snapshot }) {
     </>
   );
 }
-export default function Community({
+export default function Community(
+  props: React.ComponentProps<typeof MemberScreen>,
+) {
+  const [waiting, setWaiting] = useState(() => props.s.socialTask);
+  useEffect(() => {
+    if (!waiting) return;
+    let live = true;
+    const done = () => {
+      if (live) setWaiting(undefined);
+    };
+    void waiting.then(done, done);
+    return () => {
+      live = false;
+    };
+  }, [waiting]);
+  return waiting ? (
+    <Page footer={props.footer}>
+      <P>Finishing your last action…</P>
+    </Page>
+  ) : (
+    <MemberScreen {...props} />
+  );
+}
+function MemberScreen({
   s,
   rows,
   footer,
@@ -153,7 +189,11 @@ export default function Community({
   }, []);
   const entries = rows
     .filter((x) => x.parent === current?.parent && x.kind === "entry")
-    .reverse();
+    .sort(
+      (a, b) =>
+        Date.parse(a.body.event || a.created) -
+        Date.parse(b.body.event || b.created),
+    );
   const self = page?.self,
     ready = self?.state === "live" && page?.posting;
   const profile = current?.change.action === "profile";
@@ -311,12 +351,11 @@ export default function Community({
     return () => clearTimeout(timer);
   }, [page, route.view]);
   async function run(fn: () => Promise<void>) {
-    if (s.socialBusy) return;
-    s.setSocialBusy(true);
+    if (s.socialTask) return;
     wait(true);
     say("");
     try {
-      await fn();
+      await s.runSocial(fn);
     } catch (e) {
       if (!(e instanceof Fault) || [401, 403, 404, 409, 503].includes(e.code)) {
         show(undefined);
@@ -325,7 +364,6 @@ export default function Community({
       }
       say(reason(e));
     } finally {
-      s.setSocialBusy(false);
       wait(false);
     }
   }
@@ -371,12 +409,7 @@ export default function Community({
     });
   }
   async function submit(d: SocialDraft) {
-    const cover =
-      d.submitted ||
-      [...files, ...d.files].some((a) => a?.id === d.change.cover)
-        ? d.change.cover
-        : undefined;
-    const c = { ...d.change, cover, uploads: d.files.map((a) => a.id) };
+    const c = submission(d.change, d.files, files, d.submitted);
     if (!persist({ ...d, change: c, submitted: true })) return;
     let sending = false;
     try {
@@ -405,42 +438,7 @@ export default function Community({
     say("Submitted for review. Only you and reviewers can see it for now.");
   }
   function pin(r: Row, id?: string) {
-    const prior = sources.find((x) => x.id === r.id);
-    const rest = sources.filter((x) => x.id !== r.id);
-    const media = prior?.media || [];
-    const next = id
-      ? media.includes(id)
-        ? media.filter((x) => x !== id)
-        : [...media, id]
-      : media;
-    const events = sources
-      .slice(1)
-      .map((x, i) => ({ id: x.id, text: snapshot[steps[i]] }));
-    if (!id && prior) {
-      const data = { ...snapshot };
-      steps.forEach((k) => delete data[k]);
-      events
-        .filter((x) => x.id !== r.id)
-        .forEach((e, i) => {
-          data[steps[i]] = e.text;
-        });
-      change({ sources: rest, snapshot: data });
-      return;
-    }
-    if (prior)
-      change({
-        sources: sources.map((x) =>
-          x.id === r.id ? { ...x, media: next } : x,
-        ),
-      });
-    else if (sources.length < 7)
-      change({
-        sources: [...sources, { id: r.id, rev: r.rev, media: next }],
-        snapshot: {
-          ...snapshot,
-          [steps[sources.length - 1]]: r.body.stage || "",
-        },
-      });
+    if (current) change(toggleSource(current.change, r, id));
   }
   function pickMedia(r: Row) {
     if (!r.media.length) return null;
@@ -453,7 +451,7 @@ export default function Community({
       );
     return r.media.map((a) => (
       <View key={a.id}>
-        <Media s={s} a={a} small />
+        <Media key={a.id} s={s} a={a} small />
         <B
           title={
             files.some((f) => f?.id === a.id)
@@ -499,12 +497,6 @@ export default function Community({
           won’t update a post. Check photos for faces and location clues. Clips
           are silent.
         </P>
-        {!profile && !ready && (
-          <P>
-            Choose Keep draft, then open My work to join or check your profile
-            review.
-          </P>
-        )}
         {checking ? (
           <>
             <Label>@{profile ? d.change.handle?.trim() : self?.handle}</Label>
@@ -617,6 +609,7 @@ export default function Community({
                       <View key={r.id}>
                         <B
                           active={idx > 0}
+                          selected={idx > 0}
                           title={
                             (idx > 0 ? "Remove " : "Include ") +
                             (r.body.stage ||
@@ -729,7 +722,8 @@ export default function Community({
           )}
         {stale && (
           <P>
-            The source changed. Discard and reselect from the latest journal.
+            The source changed. Keep a copy of your text before discarding and
+            reselecting from the latest journal.
           </P>
         )}
         {editingPost && (
@@ -812,6 +806,7 @@ export default function Community({
     ) => (
       <B
         active={on}
+        selected={on}
         disabled={busy}
         title={title}
         on={() => act(on ? remove : add, p)}
@@ -833,7 +828,11 @@ export default function Community({
               {p.followers} followers · {p.follows} following
             </Label>
           )}
-          {p.mine && <Label>{p.state.toUpperCase()}</Label>}
+          {p.mine && (
+            <Label>
+              {p.state.toUpperCase()} · Revision {p.rev}
+            </Label>
+          )}
           {p.mine && p.state === "hidden" && (
             <P>
               Reviewers hid this submission. Contact Help &amp; appeals for
@@ -935,10 +934,16 @@ export default function Community({
           )}
         {!p.mine ? (
           <RowBox>
-            <B danger title="Report" on={() => flag(p)} />
+            <B
+              danger
+              title="Report"
+              label={"Report " + p.kind + " by @" + p.handle}
+              on={() => flag(p)}
+            />
             <B
               danger
               title="Block"
+              label={"Block @" + p.handle}
               on={() =>
                 ask(
                   "Block @" + p.handle + "?",
@@ -1019,6 +1024,9 @@ export default function Community({
         <B title="Help & appeals" on={support} />
       </RowBox>
       <H>Maker community</H>
+      {!composing && !report && !focus && (
+        <P>Members see approved submissions. Your journal stays private.</P>
+      )}
       {(history.length > 0 || editing || report) && (
         <B title="Back" on={back} />
       )}
@@ -1056,6 +1064,7 @@ export default function Community({
               <B
                 key={k}
                 active={k === route.view}
+                selected={k === route.view}
                 title={title}
                 on={() => go({ view: k as Query["view"] })}
               />
@@ -1184,11 +1193,15 @@ export default function Community({
             <P>
               {route.view === "following"
                 ? "Follow a maker in Explore to see their latest work."
-                : route.view === "mine"
-                  ? "No posts yet. Start from a piece or experiment, or tell a story in a new post."
-                  : route.view === "detail" || route.view === "profile"
-                    ? "This work is unavailable."
-                    : "Nothing here yet. Try Explore."}
+                : route.view === "blocked"
+                  ? "No blocked makers."
+                  : route.view === "saved"
+                    ? "Use Save inspiration on a process to find it here."
+                    : route.view === "mine"
+                      ? "No posts yet. Start from a piece or experiment, or tell a story in a new post."
+                      : route.view === "detail" || route.view === "profile"
+                        ? "This work is unavailable."
+                        : "Nothing here yet. Try Explore."}
             </P>
           )}
         </>

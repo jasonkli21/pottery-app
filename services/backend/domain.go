@@ -39,9 +39,6 @@ func (q *request) list() any {
 	q.begin()
 	defer q.finish()
 	q.activeRead()
-	if q.r.URL.Path == "/v1/export" {
-		q.count(q.owner+":export", 120)
-	}
 	rows, e := q.tx.Query(q, `select jsonb_build_object('id',id,'kind',kind,'rev',rev,'parent',coalesce(parent::text,''),'body',body,'created',created,'updated',updated,'since',stage_since,
 'media',coalesce((select jsonb_agg(jsonb_build_object('id',a.id,'video',video) order by a.created,a.id) from asset a where a.owner=r.owner and target=r.id and status='ready'),'[]'))
 from record r where owner=$1 and id>coalesce(nullif($2,'')::uuid,'00000000-0000-0000-0000-000000000000'::uuid) order by id limit 100`, q.owner, cursor)

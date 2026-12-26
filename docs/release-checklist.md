@@ -1,6 +1,14 @@
 # Clayday release preparation
 
-Official links rechecked during independent review on 2026-12-25. This is an engineering checklist. No owner, legal, moderation, policy or store approval is implied.
+## Owner gates in order
+
+Everything below requires independent evidence before opening the affected switch. Keep staging isolated and closed by default. Record the revision, environment, operator, date and redacted result at each step. The prior review checked official links on 2026-12-25. Revalidate provider terms, endpoints and policies when acting.
+
+1. Run clean CI, live dependency checks and the final nonroot image scan. Repeat the hostile, full-size and interrupted decoder corpus at 1 CPU, 1 GiB and concurrency 6. Include simultaneous reads, memory peaks and cleanup after cancellation.
+2. Approve budget, audience, legal terms, support/deletion mailbox and incident staffing. Authorize isolated staging separately. Follow [operations](ops-runbook.md) for role tests, ingress, Firebase revocation, private object integrity, IAM/OIDC, logs, provider outage and encrypted DB **and media** recovery. Replay post-backup deletions, opt-outs and review decisions. Verify alarms and rollback.
+3. Sign isolated iOS and Android builds. Run the [device matrix](final-review.md#device-checks) and test live push and weather only with separate approval. Prove two-account withdrawal, report and block behavior with a staffed moderation and appeal drill before any member access.
+4. Decide on a bounded free beta. Gate private and member access separately. Keep sales off. Gather real usability, retention, workload and cost evidence before revisiting limits.
+5. Separately authorize sandbox-only work using the store steps below. Production payments are unsupported. Public or paid distribution needs a new owner decision, verified capacity, policy and store approval.
 
 ## Policy and data inventory
 
@@ -16,7 +24,9 @@ Official links rechecked during independent review on 2026-12-25. This is an eng
 | Push tokens, generic delivery and receipt status | Optional Expo, APNs and FCM delivery. Check disabled devices, expiration and deletion. |
 | Handle, profile, selected steps and media, posts and comments | Optional member content. Reviewers access submissions. Approved material can be retained by recipients. |
 | Follows, likes, saves, blocks, reports, terms and moderation | Community function and abuse prevention. Aggregate visible counts, restricted reports and review log. Handle hash hold and audit up to 90 days, reports 30 days subject to cleanup. |
-| Network metadata, counters, request IDs, support email | Security, support and cost. Verify provider IP logging, retention, redaction and identities. No advertising, cross-app tracking or optional analytics added. |
+| Network metadata, counters, request IDs, support email | Security, support and cost. Verify provider IP logging, retention, redaction and identities. No advertising or cross-app tracking. |
+| Optional account-linked UTC activity days | Explicit opt-in, rolling 91 dates, export and erase on withdrawal. Audit consent and aggregate suppression after restore. |
+| Plan evidence, opaque customer and store identifiers | Sandbox verification and recovery via RevenueCat and stores. Check original-account policy, retention, deletion backlog and independent cancellation. |
 
 Reconcile the final SDK bill of materials with App Privacy, Data safety, iOS privacy manifests, required-reason APIs and export compliance. Verify camera, selected media, microphone during clip capture, legacy Android storage through API 32, notification and network permissions in signed binaries. Remove unnecessary permissions after compatibility checks. No contacts or GPS permission. Review app-switcher privacy, backups and keyboard caches. Confirm deletion deadlines, processor contracts, residency, privacy rights and offsite backup limits.
 
@@ -26,7 +36,7 @@ Reconcile the final SDK bill of materials with App Privacy, Data safety, iOS pri
 
 For outside deletion, respond uniformly to all senders. Verify control via a one-use, short-lived confirmation sent to the address on file. Never request credentials. For lost access use approved identity recovery. After confirmation, have an authorized operator map the Firebase subject, take the same social lock and active-account lock and execute the full deletion transaction from main.go, including the handle hold and device and asset changes. Verify worker completion and Firebase removal, reconcile backups, notify the verified inbox and erase the support ticket on the approved schedule. A recent login can request its own cancellation from verification or the access screen. Test both and the independent support flow. Remove an unused invite only with verified email ownership. Rehearse this protected manual workflow before publishing the link.
 
-Use distinct local, staging and production IDs, schemes, Google service files, Firebase and EAS projects. EAS beta is internal. Production build configuration additionally requires APPROVED_PRODUCTION_PROJECT and APPROVED_PRODUCTION_API matching the public project and API, HTTPS policy root and a separate production project. These checks do not authorize a build. Confirm version 1.2.0, increment build numbers, APNs, package signatures, entitlements, privacy declarations, fonts, original bowl icon and splash crop. Test TestFlight and Play internal then closed tracks only with authorization. No submit automation.
+Use distinct local, staging and production IDs, schemes, Google service files, Firebase and EAS projects. EAS beta is internal. Production build configuration additionally requires APPROVED_PRODUCTION_PROJECT and APPROVED_PRODUCTION_API matching the public project and API, HTTPS policy root and a separate production project. These checks do not authorize a build. Confirm version 1.3.0 (build 3), increment build numbers for subsequent submissions, APNs, package signatures, entitlements, privacy declarations, fonts, original bowl icon and splash crop. Test TestFlight and Play internal then closed tracks only with authorization. No submit automation.
 
 Suggested listing copy is “Track your pots from first form to final glaze. Compare experiments, keep studio reminders and share selected lessons with other makers.” Omit community claims if closed. Capture actual synthetic Today, private journey, experiment, selection preview, approved process and report screens on each required device size. Do not use fabricated screenshots. Owner must approve name, artwork, support domain, fees, developer accounts, signing and release. Supply an owner-created verified invited reviewer account through the store's secure channel, an approved synthetic post and active moderation coverage. Explain My work, Explore, reporting, Settings export and deletion. No universal credentials or review bypass.
 
